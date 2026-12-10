@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CodeDeck
+Comment=Open your project folders in new VS Code windows
+Exec=codedeck
+Icon=io.github.jperez.CodeDeck
+Terminal=false
+Categories=Development;
+Keywords=code;vscode;project;folder;workspace;
+StartupNotify=true

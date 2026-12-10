@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>CodeDeck — candidatos con la paleta</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at 18% 0%, #3c1020, #12122a 55%, #0b0b16);
+      color: #f6e3b0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 36px;
+      padding: 48px 24px;
+    }
+    h1 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+    h1 span { color: #f0642f; }
+    .row { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
+    .card {
+      width: 264px;
+      padding: 24px;
+      border-radius: 24px;
+      background: rgba(246, 227, 176, 0.05);
+      border: 1px solid rgba(246, 227, 176, 0.12);
+      text-align: center;
+    }
+    .card img { width: 180px; height: 180px; display: block; margin: 0 auto 18px; }
+    .name { font-weight: 700; font-size: 16px; }
+    .desc { color: #cbbfae; font-size: 13px; line-height: 1.55; margin-top: 6px; }
+    code { color: #f0642f; font-size: 12px; }
+    .hint { color: #a99dbe; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>CodeDeck <span>/</span> elige un icono</h1>
+  <div class="row">
+    <div class="card">
+      <img src="p1-cream-brackets.svg" alt="Candidato 1">
+      <div class="name">1 · Cream Brackets</div>
+      <div class="desc">Crema sobre ciruela/borgoña con slash naranja.</div>
+      <div class="desc"><code>p1-cream-brackets.svg</code></div>
+    </div>
+    <div class="card">
+      <img src="p2-ember-terminal.svg" alt="Candidato 2">
+      <div class="name">2 · Ember Terminal</div>
+      <div class="desc">Prompt <code>&gt;_</code> crema y naranja con brillo cálido.</div>
+      <div class="desc"><code>p2-ember-terminal.svg</code></div>
+    </div>
+    <div class="card">
+      <img src="p3-glass-plum.svg" alt="Candidato 3">
+      <div class="name">3 · Glass Plum</div>
+      <div class="desc">Tarjeta de vidrio sobre degradado ciruela/naranja.</div>
+      <div class="desc"><code>p3-glass-plum.svg</code></div>
+    </div>
+  </div>
+  <div class="hint">También siguen en la carpeta los tres candidatos anteriores (1-bold-gradient, 2-neon-terminal, 3-aurora-glass).</div>
+</body>
+</html>

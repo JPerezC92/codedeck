@@ -1,0 +1,7 @@
+{
+  "entries": [
+    { "kind": "root", "path": "/home/you/Projects/work" },
+    { "kind": "root", "path": "/home/you/Projects/personal" },
+    { "kind": "project", "path": "/media/you/disk/client/tickets" }
+  ]
+}

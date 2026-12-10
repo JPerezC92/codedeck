@@ -1,0 +1,194 @@
+# CodeDeck
+
+![CodeDeck icon](data/io.github.jperez.CodeDeck.svg)
+
+A small **GTK4 desktop app for Linux** that keeps your project folders in one
+list and opens any of them in a **new Visual Studio Code window** with a
+double-click.
+
+It exists because Linux has no built-in "open these many projects in VS Code"
+shortcut. Normally, opening each project means: new window → *File → Open
+Folder* → browse to the path. CodeDeck turns that into one double-click.
+
+## Features
+
+- Keep **multiple roots** — folders that contain your projects.
+- Add **individual project folders** that live outside any root.
+- Lists the **direct children** of each root (one level, no recursion).
+- **Double-click** a row to open it in a fresh VS Code window
+  (`code -n <folder>`); each row also has an **open** button.
+- **Refresh** rescans all roots.
+- Add and remove roots/projects from the UI; everything is **saved
+  automatically**.
+- **Cloud backup** of the config to a secret GitHub Gist (optional).
+- Native GTK4 + libadwaita look, no webview, no Electron.
+
+## How it works
+
+CodeDeck has two kinds of entries:
+
+| Kind | What it is | What the app lists |
+| --- | --- | --- |
+| **Root** | A folder that *contains* projects | Its **direct children** (one level, no recursion) |
+| **Project** | A single folder added by hand | Just that one folder; nothing inside is scanned |
+
+The app **never guesses** what a project is: every folder that is a direct child
+of a root is shown. You stay in control of how your folders are organized.
+
+## Usage
+
+```bash
+cargo build --release
+./target/release/codedeck
+```
+
+Then:
+
+- **Add root** — pick a container folder. Its direct subfolders appear as rows.
+- **Add project** — pick a single project folder.
+- **Refresh** — rescan the roots (useful after creating a new project).
+- **Trash icon** on a root header — remove that root.
+- **Trash icon** on a direct project — remove that project.
+- **Double-click a row** — open that folder in a new VS Code window.
+
+## Configuration
+
+Entries are stored as JSON at:
+
+```
+~/.config/codedeck/config.json
+```
+
+Example:
+
+```json
+{
+  "entries": [
+    { "kind": "root", "path": "/home/you/Projects/work" },
+    { "kind": "root", "path": "/home/you/Projects/personal" },
+    { "kind": "project", "path": "/media/you/disk/client/tickets" }
+  ]
+}
+```
+
+On first run an empty config is created. Add your roots and projects from the
+UI, or edit the file directly and then restart the app (or press **Refresh**).
+There is a template in [`data/config.example.json`](data/config.example.json).
+
+## Install
+
+```bash
+./install.sh
+```
+
+The script builds the release binary and installs the binary, the desktop entry
+and the icon under `~/.local` (override with `PREFIX=/some/prefix`). It then
+refreshes the desktop/icon caches, including KDE Plasma's icon cache.
+
+Make sure `~/.local/bin` is on your `PATH`. CodeDeck then appears in your
+application launcher as **CodeDeck** with its own icon.
+
+## Uninstall and reinstall
+
+```bash
+./uninstall.sh           # removes the app, KEEPS the config
+./uninstall.sh --purge   # removes the app AND ~/.config/codedeck
+```
+
+The config lives in `~/.config/codedeck/config.json`, outside the program
+files. So the normal flow is:
+
+1. `./uninstall.sh` — removes binary, desktop entry and icon.
+2. `./install.sh` — installs everything again.
+3. Start CodeDeck — **the same roots and projects are still there**.
+
+Nothing else is needed; the uninstaller does not touch your config unless you
+explicitly pass `--purge`.
+
+## Backup and restore routes
+
+Since the config is a single JSON file, you can copy it anywhere and restore it
+by putting it back at `~/.config/codedeck/config.json`:
+
+```bash
+cp ~/.config/codedeck/config.json ~/codedeck-config-backup.json
+# later, on this or another machine:
+cp ~/codedeck-config-backup.json ~/.config/codedeck/config.json
+```
+
+You can also do it automatically through the app's cloud backup (below).
+
+## Cloud backup (secret GitHub Gist)
+
+CodeDeck can store `config.json` in a **secret GitHub Gist** using the `gh`
+CLI, so you can restore your routes on a reinstall or another machine.
+
+Requirements:
+
+```bash
+gh auth login      # once; the token needs the "gist" scope
+gh auth status
+```
+
+Usage:
+
+- **☰ → Backup to Gist (secret)** — creates the gist the first time, then
+  updates it on every later backup.
+- **☰ → Restore from Gist…** — paste the gist ID or URL and CodeDeck replaces
+  the local config with the one from the gist.
+- The gist ID is remembered in `~/.config/codedeck/cloud.json`.
+
+> **Privacy:** a secret Gist is **unlisted, not private**. It does not appear in
+> searches or your profile, but anyone with the link can read it. The config
+> only contains folder paths. For true privacy use a private repository or
+> encrypt the file.
+
+To remove the cloud copy, delete the gist:
+
+```bash
+gh gist delete <id>
+```
+
+## Requirements
+
+- Rust (edition 2021)
+- GTK 4 and libadwaita development files
+- The `code` CLI on `PATH` (VS Code's command-line launcher)
+- Optional: the `gh` CLI, authenticated, for cloud backup to a Gist
+
+## Project layout
+
+```
+.
+├── Cargo.toml
+├── data/
+│   ├── io.github.jperez.CodeDeck.desktop
+│   └── io.github.jperez.CodeDeck.svg
+├── src/
+│   └── main.rs
+└── README.md
+```
+
+## Troubleshooting
+
+**Double-click does nothing / "Could not launch VS Code".**
+Make sure the `code` command works in a terminal:
+
+```bash
+code --version
+```
+
+If it does not, install VS Code's CLI (`code` command) or add it to `PATH`.
+CodeDeck runs `code -n <folder>` to open a new window.
+
+**KDE Plasma still shows an old icon after changing it.**
+Plasma caches application icons. Rebuild its database and restart the panel:
+
+```bash
+kbuildsycoca6 --noincremental
+systemctl --user restart plasma-plasmashell.service
+```
+
+**A root shows "Folder not found".**
+The path is not available right now — for example an external drive that is not
+mounted. Mount it and press **Refresh**.

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="CodeDeck palette candidate 3">
+  <defs>
+    <linearGradient id="bgp3" x1="16" y1="12" x2="244" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6b1830"/>
+      <stop offset="0.45" stop-color="#331536"/>
+      <stop offset="1" stop-color="#12122a"/>
+    </linearGradient>
+    <radialGradient id="blobp3a" cx="0" cy="0" r="1"
+                    gradientTransform="translate(54 48) scale(104)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0642f" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#f0642f" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blobp3b" cx="0" cy="0" r="1"
+                    gradientTransform="translate(212 214) scale(108)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f6e3b0" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#f6e3b0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="6" y="6" width="244" height="244" rx="60" fill="url(#bgp3)"/>
+  <rect x="6" y="6" width="244" height="244" rx="60" fill="url(#blobp3a)"/>
+  <rect x="6" y="6" width="244" height="244" rx="60" fill="url(#blobp3b)"/>
+
+  <!-- stacked glass slabs -->
+  <rect x="78" y="62" width="112" height="138" rx="26" fill="#f6e3b0" fill-opacity="0.08"
+        transform="rotate(-12 132 131)"/>
+  <rect x="70" y="62" width="118" height="140" rx="26" fill="#f6e3b0" fill-opacity="0.13"
+        transform="rotate(6 129 132)"/>
+
+  <!-- front glass card -->
+  <rect x="64" y="62" width="128" height="142" rx="26" fill="#f6e3b0" fill-opacity="0.12"
+        stroke="#f6e3b0" stroke-opacity="0.5" stroke-width="2.5"/>
+  <rect x="66.5" y="64.5" width="123" height="137" rx="23.5" fill="none"
+        stroke="#f6e3b0" stroke-opacity="0.16" stroke-width="1.5"/>
+
+  <path d="M112 104 L86 132 L112 160" fill="none" stroke="#f6e3b0" stroke-width="13"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M144 104 L170 132 L144 160" fill="none" stroke="#f6e3b0" stroke-width="13"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M138 98 L118 166" fill="none" stroke="#f0642f" stroke-width="9"
+        stroke-linecap="round"/>
+</svg>

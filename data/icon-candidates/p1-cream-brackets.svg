@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="CodeDeck palette candidate 1">
+  <defs>
+    <linearGradient id="bgp1" x1="22" y1="14" x2="238" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4a1224"/>
+      <stop offset="0.5" stop-color="#25122c"/>
+      <stop offset="1" stop-color="#111126"/>
+    </linearGradient>
+    <linearGradient id="shinep1" x1="128" y1="6" x2="128" y2="150" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f6e3b0" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#f6e3b0" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="slashp1" x1="0" y1="86" x2="0" y2="172" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ff8a4d"/>
+      <stop offset="1" stop-color="#e85420"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="6" y="6" width="244" height="244" rx="60" fill="url(#bgp1)"/>
+  <rect x="6" y="6" width="244" height="140" rx="60" fill="url(#shinep1)"/>
+  <rect x="6.75" y="6.75" width="242.5" height="242.5" rx="59.25"
+        fill="none" stroke="#f6e3b0" stroke-opacity="0.14" stroke-width="1.5"/>
+
+  <path d="M112 90 L78 128 L112 166" fill="none" stroke="#f6e3b0" stroke-width="15"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M144 90 L178 128 L144 166" fill="none" stroke="#f6e3b0" stroke-width="15"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M141 84 L115 172" fill="none" stroke="url(#slashp1)" stroke-width="10"
+        stroke-linecap="round"/>
+</svg>

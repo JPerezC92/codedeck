@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="CodeDeck">
+  <defs>
+    <linearGradient id="bgp2" x1="20" y1="12" x2="236" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3c1020"/>
+      <stop offset="0.55" stop-color="#1d0f22"/>
+      <stop offset="1" stop-color="#0d0d1c"/>
+    </linearGradient>
+    <radialGradient id="glowp2" cx="0" cy="0" r="1"
+                    gradientTransform="translate(84 76) rotate(48) scale(165)"
+                    gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f0642f" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#f0642f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="promptp2" x1="82" y1="94" x2="122" y2="162" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd9a8"/>
+      <stop offset="1" stop-color="#f6e3b0"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="6" y="6" width="244" height="244" rx="60" fill="url(#bgp2)"/>
+  <rect x="6" y="6" width="244" height="244" rx="60" fill="url(#glowp2)"/>
+  <rect x="6.75" y="6.75" width="242.5" height="242.5" rx="59.25"
+        fill="none" stroke="#f6e3b0" stroke-opacity="0.10" stroke-width="1.5"/>
+
+  <path d="M82 96 L118 128 L82 160" fill="none" stroke="url(#promptp2)" stroke-width="15"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="136" y="147" width="42" height="13" rx="6.5" fill="#f0642f"/>
+</svg>
