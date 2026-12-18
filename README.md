@@ -17,6 +17,10 @@ Folder* → browse to the path. CodeDeck turns that into one double-click.
 - Lists the **direct children** of each root (one level, no recursion).
 - **Double-click** a row to open it in a fresh VS Code window
   (`code -n <folder>`); each row also has an **open** button.
+- **Mounts on demand**: if a project lives on a disk that is not mounted yet,
+  CodeDeck asks udisks2 to mount it before opening. The system's polkit agent
+  shows the password dialog when the disk requires it; the project opens once
+  the mount succeeds.
 - **Refresh** rescans all roots.
 - Add and remove roots/projects from the UI; everything is **saved
   automatically**.
@@ -74,6 +78,10 @@ Example:
 On first run an empty config is created. Add your roots and projects from the
 UI, or edit the file directly and then restart the app (or press **Refresh**).
 There is a template in [`data/config.example.json`](data/config.example.json).
+
+CodeDeck may also add a `volume_ids` object that maps a project path to the
+UUID of the disk that holds it. It is used to mount the right volume when the
+project is opened while the disk is not mounted; you do not need to edit it.
 
 ## Install
 
@@ -154,6 +162,8 @@ gh gist delete <id>
 - Rust (edition 2021)
 - GTK 4 and libadwaita development files
 - The `code` CLI on `PATH` (VS Code's command-line launcher)
+- udisks2 and a polkit authentication agent (standard on KDE/GNOME desktops)
+  to mount disks on demand
 - Optional: the `gh` CLI, authenticated, for cloud backup to a Gist
 
 ## Project layout
@@ -192,3 +202,15 @@ systemctl --user restart plasma-plasmashell.service
 **A root shows "Folder not found".**
 The path is not available right now — for example an external drive that is not
 mounted. Mount it and press **Refresh**.
+
+**A direct project is on a disk that is not mounted.**
+Opening it (double-click or the open button) makes CodeDeck ask udisks2 to
+mount the volume first. If the system requires authentication, the polkit
+password dialog appears, and VS Code opens only after the mount succeeds.
+The volume UUID is remembered in `config.json` (`volume_ids`) so later opens
+are automatic. If several disks share the same label, CodeDeck asks which one
+to mount the first time.
+
+If the password dialog never appears, check that udisks2 and a polkit agent
+are running (`polkit-kde-authentication-agent-1` on KDE Plasma). Without an
+agent the mount is rejected with `NotAuthorized`.

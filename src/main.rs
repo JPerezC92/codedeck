@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -8,6 +9,8 @@ use libadwaita as adw;
 
 use adw::prelude::*;
 use gtk::gio;
+use gtk::gio::prelude::*;
+use gtk::glib;
 use serde::{Deserialize, Serialize};
 
 const APP_ID: &str = "io.github.jperez.CodeDeck";
@@ -28,6 +31,10 @@ enum Entry {
 struct Config {
     #[serde(default)]
     entries: Vec<Entry>,
+    /// Maps a project path to the UUID of the filesystem that holds it. It lets
+    /// CodeDeck find and mount the right volume when the path is not available.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    volume_ids: HashMap<String, String>,
 }
 
 fn main() {
@@ -250,6 +257,7 @@ fn build_ui(app: &adw::Application) {
                         }
                     };
                     if added {
+                        remember_volume(&path, &config);
                         save(&config.borrow());
                         rebuild(&config, &content, &overlay);
                         toast(&overlay, &format!("Project added: {}", path.display()));
@@ -380,7 +388,11 @@ fn build_row(
 ) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(&folder_name(path));
-    row.set_subtitle(&path.display().to_string());
+    if path.is_dir() {
+        row.set_subtitle(&path.display().to_string());
+    } else {
+        row.set_subtitle(&format!("{} · not available", path.display()));
+    }
     row.set_tooltip_text(Some("Double-click to open in a new VS Code window"));
 
     // Double-click to open.
@@ -389,14 +401,10 @@ fn build_row(
     {
         let path = path.to_path_buf();
         let overlay = overlay.clone();
+        let config = config.clone();
         gesture.connect_pressed(move |_, n_press, _, _| {
             if n_press == 2 {
-                match open_in_code(&path) {
-                    Ok(()) => toast(&overlay, "Opening in VS Code…"),
-                    Err(err) => {
-                        toast(&overlay, &format!("Could not launch VS Code: {err}"))
-                    }
-                }
+                open_project(path.clone(), config.clone(), overlay.clone());
             }
         });
     }
@@ -411,10 +419,9 @@ fn build_row(
     {
         let path = path.to_path_buf();
         let overlay = overlay.clone();
+        let config = config.clone();
         open.connect_clicked(move |_| {
-            if let Err(err) = open_in_code(&path) {
-                toast(&overlay, &format!("Could not launch VS Code: {err}"));
-            }
+            open_project(path.clone(), config.clone(), overlay.clone());
         });
     }
     suffix.append(&open);
@@ -484,6 +491,471 @@ fn choose_folder(
 
 fn toast(overlay: &adw::ToastOverlay, message: &str) {
     overlay.add_toast(adw::Toast::new(message));
+}
+
+// ---------------------------------------------------------------------------
+// Mounting volumes through udisks2.
+//
+// A project can live on a disk that is not mounted yet (external drives,
+// internal NTFS partitions...). VS Code cannot mount it, so asking `code` to
+// open the path would just create an empty window. Before launching the editor,
+// ask udisks2 to mount the volume. The call is made with
+// ALLOW_INTERACTIVE_AUTHORIZATION so polkit shows the system password dialog.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct VolumeInfo {
+    object_path: String,
+    device: String,
+    uuid: String,
+    label: String,
+    size: u64,
+    mount_points: Vec<String>,
+}
+
+/// Open a project, mounting its volume first when the folder is not available.
+fn open_project(path: PathBuf, config: Rc<RefCell<Config>>, overlay: adw::ToastOverlay) {
+    if path.is_dir() {
+        remember_volume(&path, &config);
+        launch_code(&path, &overlay);
+        return;
+    }
+
+    let volumes = match udisks_volumes() {
+        Ok(volumes) => volumes,
+        Err(err) => {
+            toast(
+                &overlay,
+                &format!("The folder is not available and udisks2 could not be queried: {err}"),
+            );
+            return;
+        }
+    };
+
+    let saved_uuid = config
+        .borrow()
+        .volume_ids
+        .get(&path_key(&path))
+        .cloned();
+
+    let candidates: Vec<VolumeInfo> = if let Some(uuid) = saved_uuid {
+        volumes
+            .iter()
+            .filter(|volume| volume.uuid == uuid)
+            .cloned()
+            .collect()
+    } else if let Some(name) = media_volume_name(&path) {
+        volumes
+            .iter()
+            .filter(|volume| volume.mount_points.is_empty())
+            .filter(|volume| label_matches(&name, &volume.label))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    match candidates.len() {
+        0 => toast(
+            &overlay,
+            &format!(
+                "{} is not available and no disk with that folder could be found",
+                path.display()
+            ),
+        ),
+        1 => mount_volume(candidates[0].clone(), path, config, overlay),
+        _ => choose_volume(candidates, path, config, overlay),
+    }
+}
+
+fn launch_code(path: &Path, overlay: &adw::ToastOverlay) {
+    match open_in_code(path) {
+        Ok(()) => toast(overlay, "Opening in VS Code…"),
+        Err(err) => toast(overlay, &format!("Could not launch VS Code: {err}")),
+    }
+}
+
+/// Enumerate udisks2 filesystems (block devices with a filesystem on them).
+fn udisks_volumes() -> Result<Vec<VolumeInfo>, String> {
+    let manager = gio::DBusObjectManagerClient::for_bus_sync(
+        gio::BusType::System,
+        gio::DBusObjectManagerClientFlags::NONE,
+        "org.freedesktop.UDisks2",
+        "/org/freedesktop/UDisks2",
+        None::<&gio::Cancellable>,
+    )
+    .map_err(|err| err.message().to_string())?;
+
+    let mut volumes = Vec::new();
+    for object in manager.objects() {
+        let Some(filesystem) = gio::prelude::DBusObjectExt::interface(
+            &object,
+            "org.freedesktop.UDisks2.Filesystem",
+        )
+        .and_then(|interface| interface.downcast::<gio::DBusProxy>().ok())
+        else {
+            continue;
+        };
+        let Some(block) = gio::prelude::DBusObjectExt::interface(
+            &object,
+            "org.freedesktop.UDisks2.Block",
+        )
+        .and_then(|interface| interface.downcast::<gio::DBusProxy>().ok())
+        else {
+            continue;
+        };
+
+        let id_type = property_string(&block, "IdType");
+        if id_type.is_empty() {
+            continue;
+        }
+
+        volumes.push(VolumeInfo {
+            object_path: object.object_path().to_string(),
+            device: property_string(&block, "Device"),
+            uuid: property_string(&block, "IdUUID"),
+            label: property_string(&block, "IdLabel"),
+            size: block
+                .cached_property("Size")
+                .and_then(|value| value.get::<u64>())
+                .unwrap_or(0),
+            mount_points: filesystem
+                .cached_property("MountPoints")
+                .and_then(|value| value.get::<Vec<Vec<u8>>>())
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|bytes| {
+                    let end = bytes
+                        .iter()
+                        .position(|byte| *byte == 0)
+                        .unwrap_or(bytes.len());
+                    String::from_utf8(bytes[..end].to_vec()).ok()
+                })
+                .collect(),
+        });
+    }
+
+    volumes.sort_by(|a, b| a.device.cmp(&b.device));
+    Ok(volumes)
+}
+
+fn property_string(proxy: &gio::DBusProxy, name: &str) -> String {
+    proxy
+        .cached_property(name)
+        .and_then(|value| value.get::<String>())
+        .unwrap_or_default()
+}
+
+/// Mount `volume` through udisks2 and open the project once it is available.
+fn mount_volume(
+    volume: VolumeInfo,
+    saved_path: PathBuf,
+    config: Rc<RefCell<Config>>,
+    overlay: adw::ToastOverlay,
+) {
+    // The volume may already be mounted under a different mount point (for
+    // example after a relabel). udisks2's Mount() would answer AlreadyMounted,
+    // so use the existing mount points directly when the folder is there.
+    for mount_point in &volume.mount_points {
+        let target = target_after_mount(&saved_path, mount_point);
+        if target.is_dir() {
+            remember_uuid(&config, &saved_path, &volume.uuid);
+            launch_code(&target, &overlay);
+            return;
+        }
+    }
+    if !volume.mount_points.is_empty() {
+        toast(
+            &overlay,
+            &format!(
+                "{} is already mounted at {}, but {} was not found there",
+                volume.device,
+                volume.mount_points.join(", "),
+                saved_path.display()
+            ),
+        );
+        return;
+    }
+
+    let proxy = match gio::DBusProxy::for_bus_sync(
+        gio::BusType::System,
+        gio::DBusProxyFlags::NONE,
+        None,
+        "org.freedesktop.UDisks2",
+        &volume.object_path,
+        "org.freedesktop.UDisks2.Filesystem",
+        None::<&gio::Cancellable>,
+    ) {
+        Ok(proxy) => proxy,
+        Err(err) => {
+            toast(
+                &overlay,
+                &format!("Could not talk to udisks2 for {}: {}", volume.device, err.message()),
+            );
+            return;
+        }
+    };
+
+    let options = glib::VariantDict::new(None);
+    options.insert("auth.no_user_interaction", false);
+    let parameters = glib::Variant::tuple_from_iter([options.end()]);
+
+    toast(
+        &overlay,
+        &format!("The folder is not available; requesting access to {}…", volume.device),
+    );
+
+    let overlay = overlay.clone();
+    let config = config.clone();
+    proxy.call(
+        "Mount",
+        Some(&parameters),
+        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+        600_000,
+        None::<&gio::Cancellable>,
+        move |result| match result {
+            Ok(reply) => {
+                let mount_point = reply
+                    .child_value(0)
+                    .get::<String>()
+                    .unwrap_or_default();
+                let target = target_after_mount(&saved_path, &mount_point);
+
+                if !target.is_dir() {
+                    toast(
+                        &overlay,
+                        &format!(
+                            "{} was mounted at {}, but {} is still not available",
+                            volume.device,
+                            mount_point,
+                            target.display()
+                        ),
+                    );
+                    return;
+                }
+
+                remember_uuid(&config, &saved_path, &volume.uuid);
+                launch_code(&target, &overlay);
+            }
+            Err(err) => {
+                toast(
+                    &overlay,
+                    &format!(
+                        "Could not mount {}: {}",
+                        volume.device,
+                        friendly_mount_error(&err)
+                    ),
+                );
+            }
+        },
+    );
+}
+
+/// Let the user choose between several disks that could hold the project.
+fn choose_volume(
+    candidates: Vec<VolumeInfo>,
+    path: PathBuf,
+    config: Rc<RefCell<Config>>,
+    overlay: adw::ToastOverlay,
+) {
+    let labels: Vec<String> = candidates
+        .iter()
+        .map(|volume| {
+            format!(
+                "{} — {} ({})",
+                display_label(volume),
+                human_size(volume.size),
+                volume.device
+            )
+        })
+        .collect();
+    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let dropdown = gtk::DropDown::from_strings(&label_refs);
+
+    let dialog = adw::AlertDialog::new(
+        Some("Mount disk"),
+        Some(
+            "This project is on a disk that is not mounted. Choose the disk that contains it; \
+             the system will ask for the password if needed.",
+        ),
+    );
+    dialog.set_extra_child(Some(&dropdown));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("mount", "Mount and open");
+    dialog.set_response_appearance("mount", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("mount"));
+    dialog.set_close_response("cancel");
+
+    let parent = overlay
+        .root()
+        .and_then(|widget| widget.downcast::<gtk::Window>().ok());
+
+    adw::prelude::AlertDialogExt::connect_response(
+        &dialog,
+        None,
+        move |_, response| {
+            if response != "mount" {
+                return;
+            }
+            let index = dropdown.selected() as usize;
+            if let Some(volume) = candidates.get(index).cloned() {
+                mount_volume(volume, path.clone(), config.clone(), overlay.clone());
+            }
+        },
+    );
+
+    adw::prelude::AdwDialogExt::present(&dialog, parent.as_ref());
+}
+
+fn display_label(volume: &VolumeInfo) -> String {
+    if volume.label.is_empty() {
+        volume.device.clone()
+    } else {
+        volume.label.clone()
+    }
+}
+
+fn human_size(bytes: u64) -> String {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if bytes == 0 {
+        "unknown size".to_string()
+    } else if bytes as f64 >= GIB {
+        format!("{:.1} GiB", bytes as f64 / GIB)
+    } else {
+        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// Map a path to the udisks2 volume that holds it, when it is currently mounted.
+fn mounted_volume_for(path: &Path, volumes: &[VolumeInfo]) -> Option<VolumeInfo> {
+    volumes
+        .iter()
+        .filter(|volume| {
+            volume
+                .mount_points
+                .iter()
+                .any(|mount_point| path.starts_with(mount_point))
+        })
+        .max_by_key(|volume| {
+            volume
+                .mount_points
+                .iter()
+                .filter(|mount_point| path.starts_with(mount_point))
+                .map(|mount_point| mount_point.len())
+                .max()
+                .unwrap_or(0)
+        })
+        .cloned()
+}
+
+/// Remember the UUID of the volume that holds `path` so future opens can mount
+/// exactly that volume, even when several disks share the same label.
+fn remember_volume(path: &Path, config: &Rc<RefCell<Config>>) {
+    let is_saved_project = config.borrow().entries.iter().any(|entry| {
+        matches!(entry, Entry::Project(saved) if saved == path)
+    });
+    if !is_saved_project {
+        return;
+    }
+
+    let key = path_key(path);
+    if config.borrow().volume_ids.contains_key(&key) {
+        return;
+    }
+
+    if let Ok(volumes) = udisks_volumes() {
+        if let Some(volume) = mounted_volume_for(path, &volumes) {
+            remember_uuid(config, path, &volume.uuid);
+        }
+    }
+}
+
+fn remember_uuid(config: &Rc<RefCell<Config>>, path: &Path, uuid: &str) {
+    if uuid.is_empty() {
+        return;
+    }
+
+    let changed = {
+        let mut current = config.borrow_mut();
+        current
+            .volume_ids
+            .insert(path_key(path), uuid.to_string())
+            != Some(uuid.to_string())
+    };
+
+    if changed {
+        save(&config.borrow());
+    }
+}
+
+/// `/run/media/<user>/<name>/...` or `/media/<user>/<name>/...` -> `<name>`.
+fn media_volume_name(path: &Path) -> Option<String> {
+    let rest = path
+        .strip_prefix("/run/media")
+        .or_else(|_| path.strip_prefix("/media"))
+        .ok()?;
+    let mut components = rest.components();
+    let _user = components.next()?;
+    let name = components.next()?;
+    Some(name.as_os_str().to_string_lossy().into_owned())
+}
+
+/// `<prefix>/<user>/<name>` for a path under the standard media directories.
+fn media_mount_root(path: &Path) -> Option<PathBuf> {
+    let prefix = if path.starts_with("/run/media") {
+        Path::new("/run/media")
+    } else if path.starts_with("/media") {
+        Path::new("/media")
+    } else {
+        return None;
+    };
+
+    let rest = path.strip_prefix(prefix).ok()?;
+    let mut components = rest.components();
+    let user = components.next()?;
+    let name = components.next()?;
+    Some(prefix.join(user.as_os_str()).join(name.as_os_str()))
+}
+
+/// When a volume is mounted, udisks may choose a different mount point than the
+/// saved one (for example `PENDIENTE1` vs `PENDIENTE`). Rebuild the path using
+/// the relative subfolder that was saved.
+fn target_after_mount(saved_path: &Path, mount_point: &str) -> PathBuf {
+    let Some(saved_root) = media_mount_root(saved_path) else {
+        return saved_path.to_path_buf();
+    };
+    let Ok(relative) = saved_path.strip_prefix(&saved_root) else {
+        return saved_path.to_path_buf();
+    };
+    Path::new(mount_point).join(relative)
+}
+
+/// Mount point names are the label plus an optional numeric suffix chosen by
+/// udisks2 when several volumes share the same label (`PENDIENTE`, `PENDIENTE1`).
+fn label_matches(name: &str, label: &str) -> bool {
+    if label.is_empty() {
+        return false;
+    }
+    if name == label {
+        return true;
+    }
+    match name.strip_prefix(label) {
+        Some(rest) => !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()),
+        None => false,
+    }
+}
+
+fn friendly_mount_error(err: &glib::Error) -> String {
+    let message = err.message();
+    if message.contains("NotAuthorized") {
+        "authentication was cancelled or not authorized".to_string()
+    } else {
+        message.to_string()
+    }
 }
 
 fn open_in_code(path: &Path) -> std::io::Result<()> {
@@ -674,9 +1146,24 @@ fn backup_to_gist() -> Result<String, String> {
     }
 }
 
+fn restore_from_gist(id: &str) -> Result<Config, String> {
+    let text = gh_output(&["gist", "view", id, "--raw", "-f", "config.json"])?;
+    let config: Config = serde_json::from_str(&text)
+        .map_err(|err| format!("the gist does not contain a valid config: {err}"))?;
+    save(&config);
+    let mut cloud = load_cloud();
+    cloud.gist_id = Some(id.to_string());
+    save_cloud(&cloud);
+    Ok(config)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::normalize_gist_id;
+    use super::{
+        label_matches, media_mount_root, media_volume_name, normalize_gist_id, target_after_mount,
+        udisks_volumes,
+    };
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn extracts_gist_id_from_urls_and_ids() {
@@ -688,15 +1175,59 @@ mod tests {
         assert_eq!(normalize_gist_id("  abc123  "), "abc123");
         assert_eq!(normalize_gist_id(""), "");
     }
-}
 
-fn restore_from_gist(id: &str) -> Result<Config, String> {
-    let text = gh_output(&["gist", "view", id, "--raw", "-f", "config.json"])?;
-    let config: Config = serde_json::from_str(&text)
-        .map_err(|err| format!("the gist does not contain a valid config: {err}"))?;
-    save(&config);
-    let mut cloud = load_cloud();
-    cloud.gist_id = Some(id.to_string());
-    save_cloud(&cloud);
-    Ok(config)
+    #[test]
+    fn finds_media_volume_name_and_root() {
+        let path = Path::new("/run/media/jperez/PENDIENTE1/Belcorp/tickets");
+        assert_eq!(media_volume_name(path).as_deref(), Some("PENDIENTE1"));
+        assert_eq!(
+            media_mount_root(path),
+            Some(PathBuf::from("/run/media/jperez/PENDIENTE1"))
+        );
+
+        let path = Path::new("/media/jperez/DISK/project");
+        assert_eq!(media_volume_name(path).as_deref(), Some("DISK"));
+        assert_eq!(
+            media_mount_root(path),
+            Some(PathBuf::from("/media/jperez/DISK"))
+        );
+
+        assert_eq!(media_volume_name(Path::new("/home/jperez/project")), None);
+    }
+
+    #[test]
+    fn rebuilds_path_with_the_actual_mount_point() {
+        let saved = Path::new("/run/media/jperez/PENDIENTE1/Belcorp/tickets");
+        assert_eq!(
+            target_after_mount(saved, "/run/media/jperez/PENDIENTE1"),
+            PathBuf::from("/run/media/jperez/PENDIENTE1/Belcorp/tickets")
+        );
+        assert_eq!(
+            target_after_mount(saved, "/run/media/jperez/PENDIENTE"),
+            PathBuf::from("/run/media/jperez/PENDIENTE/Belcorp/tickets")
+        );
+    }
+
+    #[test]
+    fn matches_labels_with_udisks_numeric_suffix() {
+        assert!(label_matches("PENDIENTE", "PENDIENTE"));
+        assert!(label_matches("PENDIENTE1", "PENDIENTE"));
+        assert!(label_matches("PENDIENTE12", "PENDIENTE"));
+        assert!(!label_matches("PENDIENTEX", "PENDIENTE"));
+        assert!(!label_matches("PENDIENTE1", "PENDIENTE2"));
+        assert!(!label_matches("PENDIENTE1", ""));
+    }
+
+    #[test]
+    #[ignore = "needs a running system bus with udisks2"]
+    fn lists_udisks_volumes() {
+        let volumes = udisks_volumes().expect("udisks2 should be available");
+        for volume in &volumes {
+            println!(
+                "{} uuid={} label={} mounted={:?}",
+                volume.device, volume.uuid, volume.label, volume.mount_points
+            );
+        }
+        assert!(!volumes.is_empty());
+    }
 }
