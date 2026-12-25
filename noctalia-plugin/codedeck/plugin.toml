@@ -1,0 +1,36 @@
+id = "jperez/codedeck"
+name = "CodeDeck"
+version = "0.1.0"
+plugin_api = 56
+author = "jperez"
+license = "MIT"
+icon = "folder"
+description = "Bar button and floating panel to open CodeDeck projects in VS Code or copy their path, without a window."
+tags = ["projects", "vscode", "launcher"]
+dependencies = ["codedeck"]
+
+# Bar button: a click toggles the panel.
+[[widget]]
+id = "bar"
+entry = "widget.luau"
+
+# Floating panel. It is a layer-shell popup, so it never joins the window
+# layout and does not move the windows behind it.
+[[panel]]
+id = "projects"
+entry = "panel.luau"
+width = 380
+height = "content"
+max_height = 560
+placement = "floating"
+position = "auto"
+open_near_click = true
+keyboard_focus = "exclusive"
+
+# Optional launcher entry: "/cd <text>" opens, "/cd copy <text>" copies the path.
+[[launcher_provider]]
+id = "search"
+entry = "launcher.luau"
+prefix = "cd"
+glyph = "folder"
+debounce_ms = 50

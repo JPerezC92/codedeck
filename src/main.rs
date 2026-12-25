@@ -37,7 +37,16 @@ struct Config {
     volume_ids: HashMap<String, String>,
 }
 
+mod cli;
+
 fn main() {
+    // Headless modes must never touch GTK: they run from a shell or a bar
+    // plugin where no display may be available.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = cli::run(&args) {
+        std::process::exit(code);
+    }
+
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_startup(|_| gtk::Window::set_default_icon_name(APP_ID));
     app.connect_activate(build_ui);
@@ -532,28 +541,7 @@ fn open_project(path: PathBuf, config: Rc<RefCell<Config>>, overlay: adw::ToastO
         }
     };
 
-    let saved_uuid = config
-        .borrow()
-        .volume_ids
-        .get(&path_key(&path))
-        .cloned();
-
-    let candidates: Vec<VolumeInfo> = if let Some(uuid) = saved_uuid {
-        volumes
-            .iter()
-            .filter(|volume| volume.uuid == uuid)
-            .cloned()
-            .collect()
-    } else if let Some(name) = media_volume_name(&path) {
-        volumes
-            .iter()
-            .filter(|volume| volume.mount_points.is_empty())
-            .filter(|volume| label_matches(&name, &volume.label))
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let candidates = volume_candidates(&path, &config.borrow(), &volumes);
 
     match candidates.len() {
         0 => toast(
@@ -565,6 +553,27 @@ fn open_project(path: PathBuf, config: Rc<RefCell<Config>>, overlay: adw::ToastO
         ),
         1 => mount_volume(candidates[0].clone(), path, config, overlay),
         _ => choose_volume(candidates, path, config, overlay),
+    }
+}
+
+/// Volumes that could hold `path`: the one recorded for it, or else an
+/// unmounted volume whose label matches the media folder name in the path.
+fn volume_candidates(path: &Path, config: &Config, volumes: &[VolumeInfo]) -> Vec<VolumeInfo> {
+    if let Some(uuid) = config.volume_ids.get(&path_key(path)) {
+        volumes
+            .iter()
+            .filter(|volume| &volume.uuid == uuid)
+            .cloned()
+            .collect()
+    } else if let Some(name) = media_volume_name(path) {
+        volumes
+            .iter()
+            .filter(|volume| volume.mount_points.is_empty())
+            .filter(|volume| label_matches(&name, &volume.label))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
     }
 }
 

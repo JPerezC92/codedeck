@@ -55,6 +55,56 @@ Then:
 - **Trash icon** on a direct project — remove that project.
 - **Double-click a row** — open that folder in a new VS Code window.
 
+## Command line (no window)
+
+The same binary has two headless modes. They never create a window, so they
+are safe to call from scripts and bars:
+
+```bash
+codedeck list --json      # roots and projects as JSON
+codedeck open <path>      # open in VS Code; mounts the disk first if needed
+```
+
+`list --json` prints `{"roots": [...], "projects": [...]}`. Each project has
+`name`, `path`, `available` (false while its disk is not mounted) and `root`
+(`null` for a project added by hand). `open` exits with a non-zero status and
+a message on stderr when it cannot open the folder. If the folder could be on
+several disks, open it once from the window to choose one.
+
+## Noctalia
+
+[`noctalia-plugin/codedeck`](noctalia-plugin/codedeck) is a Noctalia plugin
+that gives you the project list without opening the CodeDeck window, so no
+window joins your layout and none of your open windows move. It adds:
+
+- a **bar widget** (`jperez/codedeck:bar`) that toggles the panel;
+- a **floating panel** (`jperez/codedeck:projects`) with a filter box, one row
+  per project (click to open in VS Code) and a **copy path** button per row;
+- an optional **launcher provider**: `/cd text` opens a project,
+  `/cd copy text` copies its path.
+
+Install (needs Noctalia 5.x, plugin API 56 or newer, and `codedeck` on the
+`PATH` or in `~/.local/bin`):
+
+```bash
+./install.sh        # also copies the plugin when `noctalia` is found
+```
+
+The plugin goes to `~/.local/share/noctalia/plugins/codedeck/`
+(`NOCTALIA_PLUGIN=0` skips it, `NOCTALIA_PLUGIN=1` forces it). Then enable it
+under *Settings → Plugins* and add the widget `jperez/codedeck:bar` to a bar
+(a plugin widget is addressed as `<author>/<plugin>:<entry>`).
+
+To open the panel from a key, bind it in your compositor to
+`noctalia msg panel-toggle jperez/codedeck:projects`. For Umbriel, inside
+`[keybinds]` of `~/.config/umbriel/config.toml`:
+
+```toml
+"Mod+Shift+C" = { action = "spawn noctalia msg panel-toggle jperez/codedeck:projects", repeat = false }
+```
+
+Roots and projects are still managed in the CodeDeck window.
+
 ## Configuration
 
 Entries are stored as JSON at:
@@ -174,8 +224,10 @@ gh gist delete <id>
 ├── data/
 │   ├── io.github.jperez.CodeDeck.desktop
 │   └── io.github.jperez.CodeDeck.svg
+├── noctalia-plugin/codedeck/   # Noctalia plugin (widget, panel, launcher)
 ├── src/
-│   └── main.rs
+│   ├── main.rs
+│   └── cli.rs                  # list / open without a window
 └── README.md
 ```
 

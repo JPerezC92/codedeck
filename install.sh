@@ -13,6 +13,11 @@ APP_DIR="$PREFIX/share/applications"
 ICON_DIR="$PREFIX/share/icons/hicolor/scalable/apps"
 CONFIG="$HOME/.config/codedeck/config.json"
 
+# The Noctalia plugin is installed when Noctalia is present. Force it with
+# NOCTALIA_PLUGIN=1 or skip it with NOCTALIA_PLUGIN=0.
+NOCTALIA_PLUGIN="${NOCTALIA_PLUGIN:-auto}"
+NOCTALIA_PLUGIN_DIR="${NOCTALIA_PLUGIN_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/noctalia/plugins/codedeck}"
+
 cargo build --release
 
 install -Dm755 target/release/codedeck "$BIN_DIR/codedeck"
@@ -40,6 +45,15 @@ if [ "$SKIP_CACHE" != "1" ]; then
 fi
 
 echo "CodeDeck installed: $BIN_DIR/codedeck"
+
+if [ "$NOCTALIA_PLUGIN" = "1" ] || { [ "$NOCTALIA_PLUGIN" = "auto" ] && command -v noctalia >/dev/null 2>&1; }; then
+  rm -rf "$NOCTALIA_PLUGIN_DIR"
+  mkdir -p "$NOCTALIA_PLUGIN_DIR"
+  cp -r noctalia-plugin/codedeck/. "$NOCTALIA_PLUGIN_DIR/"
+  echo "Noctalia plugin installed: $NOCTALIA_PLUGIN_DIR"
+  echo "Enable it in Noctalia: Settings > Plugins > CodeDeck, then add the widget"
+  echo "jperez/codedeck:bar to a bar. See README, section Noctalia."
+fi
 
 if [ -f "$CONFIG" ]; then
   echo "Existing config kept: $CONFIG"
