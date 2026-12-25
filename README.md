@@ -84,7 +84,12 @@ A small, borderless, floating bubble that stays out of your window layout:
 - **Drag**: moves it anywhere on screen, including to another monitor.
 - **Click**: opens the project menu. Click a project to open it in VS Code, or
   the copy button to put its folder path on the clipboard. The menu also has a
-  filter box, *Open CodeDeck window* and *Close bubble*.
+  filter box, *Open CodeDeck window* and *Close bubble*. It closes with Escape,
+  with another click on the bubble, or when you click elsewhere.
+
+*Open CodeDeck window* shows the CodeDeck window that is already open, or opens
+one if there is none. Dragging the bubble hides an open menu; on Umbriel the
+menu comes back, filter included, where you drop the bubble.
 
 Running `codedeck bubble` again opens the menu of the bubble already running.
 It also appears in the application launcher as **CodeDeck Bubble**.

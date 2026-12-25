@@ -6,7 +6,7 @@
 //! gets neither, so only the circle is drawn. The compositor does not move
 //! layer surfaces either, so dragging is done here through the margins.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -148,15 +148,17 @@ impl Placement {
     }
 
     /// Hands a dropped bubble to the monitor under it and brings it fully
-    /// inside.
-    pub fn settle(self: &Rc<Self>) {
+    /// inside. `settled` runs once the bubble's surface is where it landed.
+    pub fn settle(self: &Rc<Self>, settled: impl FnOnce() + 'static) {
         let Some(landed) = self.landed() else {
+            settled();
             return;
         };
         let stays = matches!(&*self.spot.borrow(), Some(spot) if spot.monitor == landed.monitor);
         if stays {
             self.put(landed);
             self.twin.replace(None);
+            settled();
             return;
         }
         // Changing the monitor destroys the surface and maps a new one, which
@@ -165,13 +167,26 @@ impl Placement {
         glib::idle_add_local_once(move || {
             placement.change_monitor(landed);
             let Some(surface) = placement.window.surface() else {
+                settled();
                 return;
             };
             // The twin covers the gap until the new surface is on screen.
             let placement = placement.clone();
-            surface.connect_enter_monitor(move |_, _| {
-                placement.twin.replace(None);
+            let settled = Cell::new(Some(settled));
+            let handler = Rc::new(Cell::new(None));
+            let id = surface.connect_enter_monitor({
+                let handler = handler.clone();
+                move |surface, _| {
+                    placement.twin.replace(None);
+                    if let Some(settled) = settled.take() {
+                        settled();
+                    }
+                    if let Some(id) = handler.take() {
+                        surface.disconnect(id);
+                    }
+                }
             });
+            handler.set(Some(id));
         });
     }
 

@@ -121,6 +121,16 @@ fn activate(app: &gtk::Application, as_layer: bool) {
     }
     dot.add_controller(motion);
 
+    // The menu does not hide itself on an outside click (see `Menu::new`).
+    {
+        let popover = menu.popover.clone();
+        window.connect_is_active_notify(move |window| {
+            if !window.is_active() {
+                popover.popdown();
+            }
+        });
+    }
+
     {
         let refresh = refresh_opacity.clone();
         menu.popover.connect_visible_notify(move |_| refresh());
@@ -131,11 +141,15 @@ fn activate(app: &gtk::Application, as_layer: bool) {
     let drag = gtk::GestureDrag::new();
     drag.set_button(gdk::BUTTON_PRIMARY);
     let moved = Rc::new(Cell::new(false));
+    // The menu was open when the drag started and comes back on the drop.
+    let reopen = Rc::new(Cell::new(false));
     {
         let moved = moved.clone();
+        let reopen = reopen.clone();
         let placement = placement.clone();
         drag.connect_drag_begin(move |_, _, _| {
             moved.set(false);
+            reopen.set(false);
             if let Some(placement) = &placement {
                 placement.press();
             }
@@ -145,12 +159,20 @@ fn activate(app: &gtk::Application, as_layer: bool) {
         let moved = moved.clone();
         let window = window.clone();
         let placement = placement.clone();
+        let popover = menu.popover.clone();
+        let reopen = reopen.clone();
         drag.connect_drag_update(move |gesture, dx, dy| {
             let started = moved.get();
             if !started && dx.hypot(dy) < DRAG_THRESHOLD {
                 return;
             }
             moved.set(true);
+            // Umbriel 1.1.0 leaves painted copies of the bubble behind when it
+            // moves with the menu showing.
+            if !started && popover.is_visible() {
+                reopen.set(true);
+                popover.popdown();
+            }
             if let Some(placement) = &placement {
                 placement.drag_to(dx, dy);
                 return;
@@ -176,7 +198,13 @@ fn activate(app: &gtk::Application, as_layer: bool) {
             if !moved.get() {
                 menu.toggle();
             } else if let Some(placement) = &placement {
-                placement.settle();
+                let reopen = reopen.replace(false);
+                let menu = menu.clone();
+                placement.settle(move || {
+                    if reopen {
+                        menu.popup();
+                    }
+                });
             }
         });
     }
@@ -225,6 +253,23 @@ impl Menu {
     fn new(app: &gtk::Application, placement: Option<Rc<Placement>>) -> Self {
         let popover = gtk::Popover::new();
         popover.add_css_class("codedeck-menu");
+        // With autohide GTK spends the first outside click on closing the menu,
+        // so a press on the bubble could never start a drag.
+        popover.set_autohide(false);
+        let keys = gtk::EventControllerKey::new();
+        // Ahead of the filter entry, which would take Escape for itself.
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        {
+            let popover = popover.clone();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                if key != gdk::Key::Escape {
+                    return glib::Propagation::Proceed;
+                }
+                popover.popdown();
+                glib::Propagation::Stop
+            });
+        }
+        popover.add_controller(keys);
 
         let search = gtk::SearchEntry::new();
         search.set_placeholder_text(Some("Filter projects"));
@@ -249,9 +294,20 @@ impl Menu {
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let window_button = gtk::Button::with_label("Open CodeDeck window");
         window_button.add_css_class("flat");
-        window_button.connect_clicked(|_| {
+        let menu_popover = popover.clone();
+        window_button.connect_clicked(move |button| {
+            // Without a token from this click the compositor only marks an
+            // existing window urgent and leaves it where it is.
+            let token = WidgetExt::display(button)
+                .app_launch_context()
+                .startup_notify_id(None::<&gio::AppInfo>, &[]);
+            menu_popover.popdown();
             if let Ok(exe) = std::env::current_exe() {
-                let _ = std::process::Command::new(exe).spawn();
+                let mut command = std::process::Command::new(exe);
+                if let Some(token) = token {
+                    command.env("XDG_ACTIVATION_TOKEN", token);
+                }
+                let _ = command.spawn();
             }
         });
         let quit_button = gtk::Button::with_label("Close bubble");
@@ -291,6 +347,14 @@ impl Menu {
     }
 
     fn show(&self) {
+        self.search.set_text("");
+        self.status.set_visible(false);
+        self.rebuild();
+        self.popup();
+    }
+
+    /// Shows the menu as it was left, on the side the bubble now calls for.
+    fn popup(&self) {
         // Open toward the side of the screen that has room: a window cannot
         // read its own position on Wayland, so ask the compositor.
         let y = match &self.placement {
@@ -298,9 +362,6 @@ impl Menu {
             None => floating::position_in_output().map(|(_, y)| y),
         };
         self.popover.set_position(menu_side(y.unwrap_or(0.0)));
-        self.search.set_text("");
-        self.status.set_visible(false);
-        self.rebuild();
         self.popover.popup();
         self.search.grab_focus();
     }

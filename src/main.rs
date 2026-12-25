@@ -60,6 +60,12 @@ fn main() {
 }
 
 fn build_ui(app: &adw::Application) {
+    // A second `codedeck` activates this process again. Another window would
+    // keep its own copy of the list and overwrite changes saved by the first.
+    if let Some(window) = app.active_window() {
+        window.present();
+        return;
+    }
     let config = Rc::new(RefCell::new(load_config()));
 
     let window = adw::ApplicationWindow::builder()
