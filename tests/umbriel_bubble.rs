@@ -1,31 +1,20 @@
-//! Runs the bubble in a throwaway headless Umbriel session, away from the
+//! Runs CodeDeck in a throwaway headless Umbriel session, away from the
 //! desktop the tests are started from.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 
-// From the ask to remove the square around the bubble: Umbriel draws a border
-// and a shadow around everything it lists as a window, never around a layer.
-#[test]
-#[ignore = "needs Umbriel and dbus-run-session"]
-fn umbriel_shows_the_bubble_without_a_window_frame() {
-    let dir = std::env::temp_dir().join(format!("codedeck-umbriel-{}", std::process::id()));
+/// Runs `script` inside its own session, with `$CODEDECK` naming the binary and
+/// a new directory as `$HOME`. Returns what the script left in `files`.
+fn session<const N: usize>(name: &str, script: &str, files: [&str; N]) -> ([String; N], String) {
+    let dir = std::env::temp_dir().join(format!("codedeck-{name}-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(dir.join("umbriel.toml"), "[general]\nxwayland = false\n").unwrap();
     fs::write(
         dir.join("session.sh"),
-        r#"cd "$HOME"
-"$CODEDECK" bubble
-for _ in $(seq 100); do
-  umbriel layers > layers
-  umbriel windows --json > windows
-  grep -q -e codedeck-bubble layers -e CodeDeck.Bubble windows && break
-  sleep 0.1
-done
-kill "$PPID"
-"#,
+        format!("cd \"$HOME\"\n{script}\nkill \"$PPID\"\n"),
     )
     .unwrap();
 
@@ -49,19 +38,65 @@ kill "$PPID"
         .env("GDK_BACKEND", "wayland")
         .env("WLR_BACKENDS", "headless")
         .env("WLR_RENDERER", "pixman")
+        .env_remove("XDG_CONFIG_HOME")
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .env_remove("UMBRIEL_SOCKET")
         .output()
         .expect("dbus-run-session should be installed");
 
-    let layers = fs::read_to_string(dir.join("layers"));
-    let windows = fs::read_to_string(dir.join("windows"));
-    let log = String::from_utf8_lossy(&run.stderr);
+    let log = String::from_utf8_lossy(&run.stderr).into_owned();
+    let contents = files.map(|file| fs::read_to_string(dir.join(file)));
     fs::remove_dir_all(&dir).unwrap();
-    assert!(
-        layers.expect(&log).contains("top\tcodedeck-bubble"),
-        "{log}"
+    (contents.map(|text| text.expect(&log)), log)
+}
+
+// Intent: only the circle shows. Umbriel draws a border and a shadow around
+// everything it lists as a window, never around a layer.
+#[test]
+#[ignore = "needs Umbriel and dbus-run-session"]
+fn umbriel_shows_the_bubble_without_a_window_frame() {
+    let ([layers, windows], log) = session(
+        "bubble",
+        r#""$CODEDECK" bubble
+for _ in $(seq 100); do
+  umbriel layers > layers
+  umbriel windows --json > windows
+  grep -q -e codedeck-bubble layers -e CodeDeck.Bubble windows && break
+  sleep 0.1
+done"#,
+        ["layers", "windows"],
     );
-    assert_eq!(windows.unwrap().trim(), "[]");
+
+    assert!(layers.contains("top\tcodedeck-bubble"), "{log}");
+    assert_eq!(windows.trim(), "[]");
+}
+
+// Intent: one window only. "Open CodeDeck window" runs `codedeck` again, which
+// activates the running application over D-Bus.
+#[test]
+#[ignore = "needs Umbriel, dbus-run-session and gdbus"]
+fn activating_codedeck_again_keeps_one_window() {
+    // GTK exports each window of an application as a numbered node as soon as
+    // the window exists, and `Activate` replies after it was handled.
+    let ([exported], log) = session(
+        "window",
+        r#"app="--session --dest io.github.jperez.CodeDeck --object-path /io/github/jperez/CodeDeck"
+"$CODEDECK" &
+for _ in $(seq 100); do
+  gdbus introspect $app/window 2>/dev/null | grep -q 'node [0-9]' && break
+  sleep 0.1
+done
+gdbus introspect $app/window | grep -q 'node [0-9]' &&
+  gdbus call $app --method org.freedesktop.Application.Activate '{}' &&
+  gdbus introspect $app/window > exported"#,
+        ["exported"],
+    );
+
+    let windows = exported
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("node "))
+        .filter(|node| node.starts_with(|c: char| c.is_ascii_digit()))
+        .count();
+    assert_eq!(windows, 1, "{exported}{log}");
 }
