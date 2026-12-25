@@ -55,6 +55,49 @@ Then:
 - **Trash icon** on a direct project — remove that project.
 - **Double-click a row** — open that folder in a new VS Code window.
 
+## Command line (no window)
+
+The same binary has two headless modes. They never create a window, so they
+are safe to call from scripts:
+
+```bash
+codedeck list --json      # roots and projects as JSON
+codedeck open <path>      # open in VS Code; mounts the disk first if needed
+```
+
+`list --json` prints `{"roots": [...], "projects": [...]}`. Each project has
+`name`, `path`, `available` (false while its disk is not mounted) and `root`
+(`null` for a project added by hand). `open` exits with a non-zero status and
+a message on stderr when it cannot open the folder. If the folder could be on
+several disks, open it once from the window to choose one.
+
+## Bubble
+
+```bash
+codedeck bubble
+```
+
+A small, borderless, floating bubble that stays out of your window layout:
+
+- **Idle**: semi-transparent.
+- **Pointer over it**: full color.
+- **Drag**: moves it anywhere on screen (the compositor does the move).
+- **Click**: opens the project menu. Click a project to open it in VS Code, or
+  the copy button to put its folder path on the clipboard. The menu also has a
+  filter box, *Open CodeDeck window* and *Close bubble*.
+
+Running `codedeck bubble` again opens the menu of the bubble already running.
+It also appears in the application launcher as **CodeDeck Bubble**.
+
+On Umbriel the bubble opens floating with no window rule or compositor
+configuration: it is started through `umbriel msg spawn-floating`, has a fixed
+size, and is toggled to floating by process id if it still came up tiled. On
+other compositors it is an ordinary small window; make it float with a window
+rule there. Its position is not remembered between runs.
+
+The bubble reads the same config as the window; manage roots and projects in
+the window.
+
 ## Configuration
 
 Entries are stored as JSON at:
@@ -175,7 +218,10 @@ gh gist delete <id>
 │   ├── io.github.jperez.CodeDeck.desktop
 │   └── io.github.jperez.CodeDeck.svg
 ├── src/
-│   └── main.rs
+│   ├── main.rs
+│   ├── cli.rs                  # list / open without a window
+│   ├── bubble.rs               # floating bubble window
+│   └── floating.rs             # float the bubble on Umbriel without rules
 └── README.md
 ```
 

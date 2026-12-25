@@ -23,6 +23,7 @@ done
 
 rm -f "$PREFIX/bin/codedeck"
 rm -f "$PREFIX/share/applications/io.github.jperez.CodeDeck.desktop"
+rm -f "$PREFIX/share/applications/io.github.jperez.CodeDeck.Bubble.desktop"
 rm -f "$PREFIX/share/icons/hicolor/scalable/apps/io.github.jperez.CodeDeck.svg"
 
 if [ "$SKIP_CACHE" != "1" ]; then

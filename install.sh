@@ -18,6 +18,8 @@ cargo build --release
 install -Dm755 target/release/codedeck "$BIN_DIR/codedeck"
 install -Dm644 data/io.github.jperez.CodeDeck.desktop \
   "$APP_DIR/io.github.jperez.CodeDeck.desktop"
+install -Dm644 data/io.github.jperez.CodeDeck.Bubble.desktop \
+  "$APP_DIR/io.github.jperez.CodeDeck.Bubble.desktop"
 install -Dm644 data/io.github.jperez.CodeDeck.svg \
   "$ICON_DIR/io.github.jperez.CodeDeck.svg"
 
