@@ -203,6 +203,7 @@ impl Menu {
             .child(&list)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
+            .overlay_scrolling(false)
             .max_content_height(420)
             .min_content_width(340)
             .build();
