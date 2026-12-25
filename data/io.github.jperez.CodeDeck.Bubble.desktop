@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CodeDeck Bubble
+Comment=Floating bubble with your projects: open in VS Code or copy the path
+Exec=codedeck bubble
+Icon=io.github.jperez.CodeDeck
+Terminal=false
+Categories=Development;
+Keywords=code;vscode;project;folder;bubble;
+StartupNotify=false

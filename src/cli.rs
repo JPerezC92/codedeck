@@ -92,7 +92,7 @@ fn run_open(args: &[String]) -> i32 {
 }
 
 /// Unlike the window's loader, this never creates the config file.
-fn read_config() -> Config {
+pub fn read_config() -> Config {
     std::fs::read_to_string(crate::config_path())
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -125,7 +125,7 @@ pub fn build_listing(config: &Config) -> Listing {
     listing
 }
 
-fn open_path(path: PathBuf) -> Result<(), String> {
+pub(crate) fn open_path(path: PathBuf) -> Result<(), String> {
     let config = Rc::new(RefCell::new(read_config()));
 
     if path.is_dir() {

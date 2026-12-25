@@ -8,7 +8,6 @@ set -euo pipefail
 PREFIX="${PREFIX:-$HOME/.local}"
 SKIP_CACHE="${SKIP_CACHE:-0}"
 PURGE=0
-NOCTALIA_PLUGIN_DIR="${NOCTALIA_PLUGIN_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/noctalia/plugins/codedeck}"
 
 for arg in "$@"; do
   case "$arg" in
@@ -23,8 +22,8 @@ for arg in "$@"; do
 done
 
 rm -f "$PREFIX/bin/codedeck"
-rm -rf "$NOCTALIA_PLUGIN_DIR"
 rm -f "$PREFIX/share/applications/io.github.jperez.CodeDeck.desktop"
+rm -f "$PREFIX/share/applications/io.github.jperez.CodeDeck.Bubble.desktop"
 rm -f "$PREFIX/share/icons/hicolor/scalable/apps/io.github.jperez.CodeDeck.svg"
 
 if [ "$SKIP_CACHE" != "1" ]; then

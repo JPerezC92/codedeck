@@ -37,7 +37,9 @@ struct Config {
     volume_ids: HashMap<String, String>,
 }
 
+mod bubble;
 mod cli;
+mod floating;
 
 fn main() {
     // Headless modes must never touch GTK: they run from a shell or a bar
@@ -45,6 +47,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = cli::run(&args) {
         std::process::exit(code);
+    }
+    if args.first().map(String::as_str) == Some("bubble") {
+        std::process::exit(bubble::run(&args));
     }
 
     let app = adw::Application::builder().application_id(APP_ID).build();
