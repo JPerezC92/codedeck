@@ -392,14 +392,15 @@ fn save(file: &Path, config: &Config) -> Result<(), String> {
 /// Writes beside `file` and renames over it, so a full disk or a process killed
 /// mid-write leaves the previous contents.
 fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
-    // Renaming over a symlink would replace the link, not the file it names.
-    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let temp = file.with_extension(format!("tmp{}", std::process::id()));
+    let file = link_destination(file)?;
+    let temp = temp_beside(&file);
+    // Exclusive: a file or link already under that name is not ours to
+    // truncate, follow or remove.
+    let mut out = std::fs::File::create_new(&temp)?;
     let written = (|| {
-        let mut out = std::fs::File::create(&temp)?;
         if let Ok(saved) = std::fs::metadata(&file) {
             out.set_permissions(saved.permissions())?;
         }
@@ -411,6 +412,26 @@ fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     written
+}
+
+fn temp_beside(file: &Path) -> PathBuf {
+    file.with_extension(format!("tmp{}", std::process::id()))
+}
+
+/// The file a chain of symlinks names, which need not exist yet. Renaming over
+/// a link would replace the link itself; `canonicalize` fails on a missing
+/// target.
+fn link_destination(file: &Path) -> std::io::Result<PathBuf> {
+    let mut file = file.to_path_buf();
+    // The kernel gives up after 40 links too.
+    for _ in 0..40 {
+        if !file.is_symlink() {
+            return Ok(file);
+        }
+        let target = std::fs::read_link(&file)?;
+        file = file.parent().unwrap_or(Path::new("")).join(target);
+    }
+    Err(std::io::Error::other("too many symbolic links"))
 }
 
 fn create_missing_config(file: &Path) -> Result<(), String> {
@@ -607,7 +628,7 @@ mod tests {
     use super::{
         add_entry, label_matches, media_mount_root, media_volume_name, normalize_gist_id,
         parse_folder_input, read_saved, remove_entry, replace_config, target_after_mount,
-        udisks_volumes, Config, Entry,
+        temp_beside, udisks_volumes, Config, Entry,
     };
     use std::path::{Path, PathBuf};
 
@@ -709,6 +730,32 @@ mod tests {
         std::fs::write(&file, &changed).unwrap();
         replace_config(&file, Some(&changed), &backup).unwrap();
         assert_eq!(read_saved(&file).unwrap().1.entries, backup.entries);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Intent: saving keeps a linked config linked, even before its target
+    // exists, and never writes through or removes a file that is not its own.
+    #[test]
+    fn a_save_follows_links_and_touches_no_other_file() {
+        let dir = temp_dir("links");
+        std::fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let file = dir.join("config.json");
+        let target = dir.join("dotfiles/codedeck.json");
+        std::os::unix::fs::symlink("dotfiles/codedeck.json", &file).unwrap();
+        add_entry(&file, Entry::Project("/home/u/solo".into())).unwrap();
+        assert!(file.is_symlink());
+        assert_eq!(
+            read_saved(&target).unwrap().1.entries,
+            [Entry::Project("/home/u/solo".into())]
+        );
+
+        let other = dir.join("other.txt");
+        std::fs::write(&other, "keep").unwrap();
+        let taken = temp_beside(&target);
+        std::os::unix::fs::symlink(&other, &taken).unwrap();
+        assert!(add_entry(&file, Entry::Project("/home/u/more".into())).is_err());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
+        assert!(taken.is_symlink());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
