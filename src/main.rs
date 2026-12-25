@@ -339,38 +339,78 @@ fn config_path() -> PathBuf {
         .join("config.json")
 }
 
-/// Changes made by the menu and by a mount running on another thread.
+/// Serializes this process's threads only: another process, such as
+/// `codedeck open`, can still save between a read and the write that follows.
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
+/// The config as it is on disk: its text, `None` when there is no file yet, and
+/// what it holds. A file that cannot be parsed is an error, so it is never
+/// overwritten.
+fn read_saved(file: &Path) -> Result<(Option<String>, Config), String> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => {
+            let config = serde_json::from_str(&text).map_err(|err| {
+                format!("{} is not valid, so nothing was saved: {err}", file.display())
+            })?;
+            Ok((Some(text), config))
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok((None, Config::default())),
+        Err(err) => Err(format!("could not read {}: {err}", file.display())),
+    }
+}
+
 /// Applies `edit` to the config as it is on disk now and saves it when `edit`
-/// answers true. A change saved by anyone meanwhile is kept, and a file that
-/// cannot be parsed is never overwritten.
+/// answers true.
 fn edit_config(
     file: &Path,
     edit: impl FnOnce(&mut Config) -> Result<bool, String>,
 ) -> Result<(), String> {
     let _guard = CONFIG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut config = match std::fs::read_to_string(file) {
-        Ok(text) => serde_json::from_str(&text).map_err(|err| {
-            format!("{} is not valid, so nothing was saved: {err}", file.display())
-        })?,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Config::default(),
-        Err(err) => return Err(format!("could not read {}: {err}", file.display())),
-    };
+    let (_, mut config) = read_saved(file)?;
     if edit(&mut config)? {
         save(file, &config)?;
     }
     Ok(())
 }
 
+/// Saves `config` over the file only while it still reads as `before`.
+fn replace_config(file: &Path, before: Option<&str>, config: &Config) -> Result<(), String> {
+    let _guard = CONFIG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if read_saved(file)?.0.as_deref() != before {
+        return Err("the list changed meanwhile, so it was not replaced".to_string());
+    }
+    save(file, config)
+}
+
 fn save(file: &Path, config: &Config) -> Result<(), String> {
-    let write = || -> std::io::Result<()> {
-        if let Some(parent) = file.parent() {
-            std::fs::create_dir_all(parent)?;
+    serde_json::to_string_pretty(config)
+        .map_err(std::io::Error::from)
+        .and_then(|text| write_whole(file, &text))
+        .map_err(|err| format!("could not save {}: {err}", file.display()))
+}
+
+/// Writes beside `file` and renames over it, so a full disk or a process killed
+/// mid-write leaves the previous contents.
+fn write_whole(file: &Path, text: &str) -> std::io::Result<()> {
+    // Renaming over a symlink would replace the link, not the file it names.
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temp = file.with_extension(format!("tmp{}", std::process::id()));
+    let written = (|| {
+        let mut out = std::fs::File::create(&temp)?;
+        if let Ok(saved) = std::fs::metadata(&file) {
+            out.set_permissions(saved.permissions())?;
         }
-        std::fs::write(file, serde_json::to_string_pretty(config)?)
-    };
-    write().map_err(|err| format!("could not save {}: {err}", file.display()))
+        out.write_all(text.as_bytes())?;
+        out.sync_all()?;
+        std::fs::rename(&temp, &file)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
 }
 
 fn create_missing_config(file: &Path) -> Result<(), String> {
@@ -453,12 +493,8 @@ fn load_cloud() -> CloudConfig {
 }
 
 fn save_cloud(cloud: &CloudConfig) {
-    let path = cloud_path();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     if let Ok(text) = serde_json::to_string_pretty(cloud) {
-        let _ = std::fs::write(path, text);
+        let _ = write_whole(&cloud_path(), &text);
     }
 }
 
@@ -554,14 +590,12 @@ fn backup_to_gist() -> Result<String, String> {
     }
 }
 
-fn restore_from_gist(id: &str) -> Result<(), String> {
+/// `before` is the config text when the restore was confirmed.
+fn restore_from_gist(id: &str, before: Option<&str>) -> Result<(), String> {
     let text = gh_output(&["gist", "view", id, "--raw", "-f", "config.json"])?;
     let config: Config = serde_json::from_str(&text)
         .map_err(|err| format!("the gist does not contain a valid config: {err}"))?;
-    {
-        let _guard = CONFIG_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        save(&config_path(), &config)?;
-    }
+    replace_config(&config_path(), before, &config)?;
     let mut cloud = load_cloud();
     cloud.gist_id = Some(id.to_string());
     save_cloud(&cloud);
@@ -572,7 +606,8 @@ fn restore_from_gist(id: &str) -> Result<(), String> {
 mod tests {
     use super::{
         add_entry, label_matches, media_mount_root, media_volume_name, normalize_gist_id,
-        parse_folder_input, remove_entry, target_after_mount, udisks_volumes, Entry,
+        parse_folder_input, read_saved, remove_entry, replace_config, target_after_mount,
+        udisks_volumes, Config, Entry,
     };
     use std::path::{Path, PathBuf};
 
@@ -647,6 +682,33 @@ mod tests {
         std::fs::write(&file, "{ broken").unwrap();
         assert!(add_entry(&file, Entry::Root("/home/u/new".into())).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ broken");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Intent: restoring never discards a change saved while `gh` was answering,
+    // nor overwrites a file that is not valid.
+    #[test]
+    fn a_restore_leaves_a_list_that_changed_meanwhile() {
+        let dir = temp_dir("restore");
+        let file = dir.join("config.json");
+        add_entry(&file, Entry::Project("/home/u/solo".into())).unwrap();
+        let (before, _) = read_saved(&file).unwrap();
+        let backup: Config =
+            serde_json::from_str(r#"{"entries":[{"kind":"root","path":"/home/u/Projects"}]}"#)
+                .unwrap();
+
+        add_entry(&file, Entry::Project("/home/u/other".into())).unwrap();
+        let changed = std::fs::read_to_string(&file).unwrap();
+        assert!(replace_config(&file, before.as_deref(), &backup).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), changed);
+
+        std::fs::write(&file, "{ broken").unwrap();
+        assert!(replace_config(&file, Some("{ broken"), &backup).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ broken");
+
+        std::fs::write(&file, &changed).unwrap();
+        replace_config(&file, Some(&changed), &backup).unwrap();
+        assert_eq!(read_saved(&file).unwrap().1.entries, backup.entries);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

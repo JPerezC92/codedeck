@@ -18,7 +18,7 @@ use crate::floating;
 use crate::layer::{self, Placement};
 use crate::{
     add_entry, backup_to_gist, config_path, create_missing_config, display_label, folder_name,
-    human_size, load_cloud, normalize_gist_id, parse_folder_input, remember_volume, remove_entry,
+    human_size, load_cloud, normalize_gist_id, parse_folder_input, read_saved, remember_volume, remove_entry,
     restore_from_gist, Entry, VolumeInfo,
 };
 
@@ -462,7 +462,6 @@ impl Menu {
         page
     }
 
-    /// An empty page under a title that leads back to the projects.
     fn sub_page(&self, title: &str) -> gtk::Box {
         let back = flat_button(&format!("‹ {title}"));
         back.set_halign(gtk::Align::Start);
@@ -679,7 +678,6 @@ impl Menu {
     }
 
     fn browse(&self, button: &gtk::Button) {
-        // One dialog at a time.
         button.set_sensitive(false);
         self.popover.popdown();
         let dialog = gtk::FileDialog::builder().title("Select a folder").build();
@@ -733,13 +731,21 @@ impl Menu {
         if !self.restore.is_sensitive() {
             return;
         }
+        // Taken now: the menu keeps editing the list while `gh` answers.
+        let before = match read_saved(&config_path()) {
+            Ok((text, _)) => text,
+            Err(err) => {
+                self.fail(&format!("Restore failed: {err}"));
+                return;
+            }
+        };
         self.restore_form.set_visible(false);
         self.say("Restoring…");
         self.set_cloud_busy(true);
         let menu = self.clone();
         glib::spawn_future_local(async move {
             let gist = id.clone();
-            let result = gio::spawn_blocking(move || restore_from_gist(&gist))
+            let result = gio::spawn_blocking(move || restore_from_gist(&gist, before.as_deref()))
                 .await
                 .unwrap_or_else(|_| Err("the restore failed unexpectedly".to_string()));
             menu.set_cloud_busy(false);
@@ -850,7 +856,6 @@ fn notice(text: &str) -> gtk::Label {
     label
 }
 
-/// A name over a smaller line about it.
 fn two_lines(title: &str, detail: &str) -> gtk::Box {
     let name = gtk::Label::new(Some(title));
     name.set_xalign(0.0);
