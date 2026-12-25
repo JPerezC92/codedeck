@@ -51,8 +51,8 @@ fn session<const N: usize>(name: &str, script: &str, files: [&str; N]) -> ([Stri
     (contents.map(|text| text.expect(&log)), log)
 }
 
-// From the ask to remove the square around the bubble: Umbriel draws a border
-// and a shadow around everything it lists as a window, never around a layer.
+// Intent: only the circle shows. Umbriel draws a border and a shadow around
+// everything it lists as a window, never around a layer.
 #[test]
 #[ignore = "needs Umbriel and dbus-run-session"]
 fn umbriel_shows_the_bubble_without_a_window_frame() {
@@ -72,8 +72,8 @@ done"#,
     assert_eq!(windows.trim(), "[]");
 }
 
-// From the ask that "Open CodeDeck window" stop opening endless windows: the
-// button runs `codedeck` again, which activates the running application.
+// Intent: one window only. "Open CodeDeck window" runs `codedeck` again, which
+// activates the running application over D-Bus.
 #[test]
 #[ignore = "needs Umbriel, dbus-run-session and gdbus"]
 fn activating_codedeck_again_keeps_one_window() {
@@ -87,8 +87,9 @@ for _ in $(seq 100); do
   gdbus introspect $app/window 2>/dev/null | grep -q 'node [0-9]' && break
   sleep 0.1
 done
-gdbus call $app --method org.freedesktop.Application.Activate '{}'
-gdbus introspect $app/window > exported"#,
+gdbus introspect $app/window | grep -q 'node [0-9]' &&
+  gdbus call $app --method org.freedesktop.Application.Activate '{}' &&
+  gdbus introspect $app/window > exported"#,
         ["exported"],
     );
 
