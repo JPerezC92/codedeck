@@ -101,6 +101,30 @@ impl Placement {
         self.pressed_at.replace(self.spot());
     }
 
+    /// Asks for the keyboard when no click on the bubble brought it, as after
+    /// the folder dialog closes. Umbriel grants it only to an exclusive
+    /// surface, so the mode goes back as soon as it arrives: an exclusive menu
+    /// would never lose focus and so never close on an outside click.
+    pub fn take_keyboard(&self) {
+        if self.window.is_active() {
+            return;
+        }
+        let handler = Rc::new(Cell::new(None));
+        let id = self.window.connect_is_active_notify({
+            let handler = handler.clone();
+            move |window| {
+                if window.is_active() {
+                    window.set_keyboard_mode(KeyboardMode::OnDemand);
+                    if let Some(id) = handler.take() {
+                        window.disconnect(id);
+                    }
+                }
+            }
+        });
+        handler.set(Some(id));
+        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+    }
+
     /// `dx` and `dy` are the pointer's travel since the press.
     pub fn drag_to(&self, dx: f64, dy: f64) {
         let Some(start) = self.pressed_at.borrow().clone() else {

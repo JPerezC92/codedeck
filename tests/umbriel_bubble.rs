@@ -72,16 +72,17 @@ done"#,
     assert_eq!(windows.trim(), "[]");
 }
 
-// Intent: one window only. "Open CodeDeck window" runs `codedeck` again, which
-// activates the running application over D-Bus.
+// Intent: there is no main window. `codedeck` shows the bubble, and running it
+// again, which activates the running application over D-Bus, adds no other.
 #[test]
 #[ignore = "needs Umbriel, dbus-run-session and gdbus"]
-fn activating_codedeck_again_keeps_one_window() {
-    // GTK exports each window of an application as a numbered node as soon as
-    // the window exists, and `Activate` replies after it was handled.
-    let ([exported], log) = session(
-        "window",
-        r#"app="--session --dest io.github.jperez.CodeDeck --object-path /io/github/jperez/CodeDeck"
+fn codedeck_without_arguments_keeps_one_bubble_and_no_window() {
+    // GTK exports each window of an application, layer surfaces included, as a
+    // numbered node as soon as it exists, and `Activate` replies after it was
+    // handled.
+    let ([exported, layers, windows], log) = session(
+        "no-window",
+        r#"app="--session --dest io.github.jperez.CodeDeck.Bubble --object-path /io/github/jperez/CodeDeck/Bubble"
 "$CODEDECK" &
 for _ in $(seq 100); do
   gdbus introspect $app/window 2>/dev/null | grep -q 'node [0-9]' && break
@@ -89,14 +90,18 @@ for _ in $(seq 100); do
 done
 gdbus introspect $app/window | grep -q 'node [0-9]' &&
   gdbus call $app --method org.freedesktop.Application.Activate '{}' &&
-  gdbus introspect $app/window > exported"#,
-        ["exported"],
+  gdbus introspect $app/window > exported
+umbriel layers > layers
+umbriel windows --json > windows"#,
+        ["exported", "layers", "windows"],
     );
 
-    let windows = exported
+    let bubbles = exported
         .lines()
         .filter_map(|line| line.trim().strip_prefix("node "))
         .filter(|node| node.starts_with(|c: char| c.is_ascii_digit()))
         .count();
-    assert_eq!(windows, 1, "{exported}{log}");
+    assert_eq!(bubbles, 1, "{exported}{log}");
+    assert!(layers.contains("top\tcodedeck-bubble"), "{layers}{log}");
+    assert_eq!(windows.trim(), "[]");
 }
