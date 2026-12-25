@@ -105,6 +105,68 @@ fn attempt(count: u32) {
     });
 }
 
+/// Where this process's window sits inside the usable area of its output, as
+/// fractions of the area (0.0 top/left, 1.0 bottom/right). Wayland clients
+/// cannot read their own position, so this asks Umbriel.
+pub fn position_in_output() -> Option<(f64, f64)> {
+    if !is_umbriel() {
+        return None;
+    }
+    let windows = umbriel_output(&["windows", "--json"])?;
+    let outputs = umbriel_output(&["outputs"])?;
+    let pid = u64::from(std::process::id());
+    let windows: serde_json::Value = serde_json::from_str(&windows).ok()?;
+    let window = windows
+        .as_array()?
+        .iter()
+        .find(|window| window["pid"].as_u64() == Some(pid))?;
+    let center_x = window["x"].as_f64()? + window["w"].as_f64()? / 2.0;
+    let center_y = window["y"].as_f64()? + window["h"].as_f64()? / 2.0;
+    let area = usable_area(&outputs, window["output"].as_str()?)?;
+    Some((
+        ((center_x - area.0) / area.2).clamp(0.0, 1.0),
+        ((center_y - area.1) / area.3).clamp(0.0, 1.0),
+    ))
+}
+
+fn umbriel_output(args: &[&str]) -> Option<String> {
+    let output = Command::new("umbriel")
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `(x, y, width, height)` of the "Usable area: WxH+X+Y" line of one output
+/// in `umbriel outputs`.
+fn usable_area(outputs: &str, name: &str) -> Option<(f64, f64, f64, f64)> {
+    let mut in_output = false;
+    for line in outputs.lines() {
+        if !line.starts_with(' ') {
+            in_output = line.split_whitespace().next() == Some(name);
+        } else if in_output {
+            if let Some(rest) = line.trim().strip_prefix("Usable area:") {
+                let rest = rest.trim();
+                let (size, offset) = rest.split_once('+')?;
+                let (w, h) = size.split_once('x')?;
+                let (x, y) = offset.split_once('+')?;
+                return Some((
+                    x.parse().ok()?,
+                    y.parse().ok()?,
+                    w.parse().ok()?,
+                    h.parse().ok()?,
+                ));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +180,14 @@ mod tests {
         ]"#;
         assert_eq!(tiled_own_windows(json, 100), vec!["a1".to_string()]);
         assert!(tiled_own_windows("not json", 100).is_empty());
+    }
+
+    #[test]
+    fn reads_the_usable_area_of_the_right_output() {
+        let outputs = "DP-1 \"Monitor\"\n  Enabled: yes\n  Usable area: 2560x1386+0+54\nHDMI-A-1 \"TV\"\n  Position: 2560,0\n  Usable area: 1920x1026+2560+54\n";
+        assert_eq!(usable_area(outputs, "HDMI-A-1"), Some((2560.0, 54.0, 1920.0, 1026.0)));
+        assert_eq!(usable_area(outputs, "DP-1"), Some((0.0, 54.0, 2560.0, 1386.0)));
+        assert_eq!(usable_area(outputs, "eDP-1"), None);
     }
 
     #[test]

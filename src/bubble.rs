@@ -193,7 +193,6 @@ impl Menu {
     fn new(app: &gtk::Application) -> Self {
         let popover = gtk::Popover::new();
         popover.add_css_class("codedeck-menu");
-        popover.set_position(gtk::PositionType::Bottom);
 
         let search = gtk::SearchEntry::new();
         search.set_placeholder_text(Some("Filter projects"));
@@ -260,6 +259,10 @@ impl Menu {
     }
 
     fn show(&self) {
+        // Open toward the side of the screen that has room: a client cannot
+        // read its own position on Wayland, so ask the compositor.
+        let y = floating::position_in_output().map_or(0.0, |(_, y)| y);
+        self.popover.set_position(menu_side(y));
         self.search.set_text("");
         self.status.set_visible(false);
         self.rebuild();
@@ -364,6 +367,16 @@ impl Menu {
     }
 }
 
+/// Below the bubble unless it sits in the lower half of its screen. Only the
+/// vertical side is chosen; GTK slides the menu horizontally to stay on screen.
+fn menu_side(y: f64) -> gtk::PositionType {
+    if y > 0.5 {
+        gtk::PositionType::Top
+    } else {
+        gtk::PositionType::Bottom
+    }
+}
+
 fn matches(project: &ProjectInfo, needle: &str) -> bool {
     needle.is_empty()
         || project.name.to_lowercase().contains(needle)
@@ -388,6 +401,12 @@ mod tests {
             available: true,
             root: None,
         }
+    }
+
+    #[test]
+    fn menu_opens_upward_from_the_lower_half() {
+        assert_eq!(menu_side(0.9), gtk::PositionType::Top);
+        assert_eq!(menu_side(0.1), gtk::PositionType::Bottom);
     }
 
     #[test]
