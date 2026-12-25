@@ -2,8 +2,8 @@
 //! recovers its color under the pointer, can be dragged and opens a project
 //! menu (open in VS Code, copy path) when clicked.
 //!
-//! It is an ordinary window, so the compositor moves it; the size is fixed,
-//! which is also what lets Umbriel open it floating (see `floating`).
+//! On Umbriel it is a layer surface, which the compositor does not frame (see
+//! `layer`). Elsewhere it is an ordinary window, so the compositor moves it.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ use gtk::{gdk, gio, glib};
 
 use crate::cli::{build_listing, ProjectInfo};
 use crate::floating;
+use crate::layer::{self, Placement};
 
 const BUBBLE_APP_ID: &str = "io.github.jperez.CodeDeck.Bubble";
 const SIZE: i32 = 60;
@@ -27,23 +28,28 @@ window.codedeck-bubble { background: transparent; box-shadow: none; }
   background-image: linear-gradient(135deg, #5b8def, #8e5bdb);
   border-radius: 999px;
   color: white;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  /* Reaches 4px, the room around the dot; more is cut off as a square. */
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 .codedeck-menu row { padding: 0; }
 ";
 
 pub fn run(args: &[String]) -> i32 {
-    if floating::relaunch_floating(args) {
+    let as_layer = layer::available();
+    // `spawn-floating` would wait for a first ordinary window and float the
+    // CodeDeck window opened from the menu.
+    let action = if as_layer { "spawn" } else { "spawn-floating" };
+    if floating::relaunch(action, args) {
         return 0;
     }
     let app = gtk::Application::builder()
         .application_id(BUBBLE_APP_ID)
         .build();
-    app.connect_activate(activate);
+    app.connect_activate(move |app| activate(app, as_layer));
     app.run_with_args(&["codedeck"]).get().into()
 }
 
-fn activate(app: &gtk::Application) {
+fn activate(app: &gtk::Application, as_layer: bool) {
     // A second `codedeck bubble` opens the menu of the running one.
     if app.active_window().is_some() || !app.windows().is_empty() {
         app.activate_action("open-menu", None);
@@ -71,25 +77,14 @@ fn activate(app: &gtk::Application) {
         .default_height(SIZE)
         .build();
     window.add_css_class("codedeck-bubble");
+    let placement = as_layer.then(|| Placement::new(&window, SIZE, new_dot));
 
-    let dot = gtk::Box::builder()
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .width_request(SIZE - 8)
-        .height_request(SIZE - 8)
-        .build();
-    dot.add_css_class("codedeck-dot");
-    let icon = gtk::Image::from_icon_name("folder-symbolic");
-    icon.set_pixel_size(26);
-    icon.set_hexpand(true);
-    icon.set_halign(gtk::Align::Center);
-    icon.set_valign(gtk::Align::Center);
-    dot.append(&icon);
+    let dot = new_dot();
     dot.set_opacity(IDLE_OPACITY);
     dot.set_tooltip_text(Some("CodeDeck: click for projects, drag to move"));
     window.set_child(Some(&dot));
 
-    let menu = Menu::new(app);
+    let menu = Menu::new(app, placement.clone());
     menu.popover.set_parent(&dot);
     {
         let popover = menu.popover.clone();
@@ -131,23 +126,38 @@ fn activate(app: &gtk::Application) {
         menu.popover.connect_visible_notify(move |_| refresh());
     }
 
-    // Press without travel is a click; travel past the threshold hands the
-    // move to the compositor, which then owns the pointer.
+    // Press without travel is a click; travel past the threshold is a drag. An
+    // ordinary window hands it to the compositor, which then owns the pointer.
     let drag = gtk::GestureDrag::new();
     drag.set_button(gdk::BUTTON_PRIMARY);
     let moved = Rc::new(Cell::new(false));
     {
         let moved = moved.clone();
-        drag.connect_drag_begin(move |_, _, _| moved.set(false));
+        let placement = placement.clone();
+        drag.connect_drag_begin(move |_, _, _| {
+            moved.set(false);
+            if let Some(placement) = &placement {
+                placement.press();
+            }
+        });
     }
     {
         let moved = moved.clone();
         let window = window.clone();
+        let placement = placement.clone();
         drag.connect_drag_update(move |gesture, dx, dy| {
-            if moved.get() || dx.hypot(dy) < DRAG_THRESHOLD {
+            let started = moved.get();
+            if !started && dx.hypot(dy) < DRAG_THRESHOLD {
                 return;
             }
             moved.set(true);
+            if let Some(placement) = &placement {
+                placement.drag_to(dx, dy);
+                return;
+            }
+            if started {
+                return;
+            }
             let (Some(device), Some((x, y))) = (gesture.device(), gesture.start_point()) else {
                 return;
             };
@@ -165,6 +175,8 @@ fn activate(app: &gtk::Application) {
         drag.connect_drag_end(move |_, _, _| {
             if !moved.get() {
                 menu.toggle();
+            } else if let Some(placement) = &placement {
+                placement.settle();
             }
         });
     }
@@ -177,12 +189,32 @@ fn activate(app: &gtk::Application) {
     }
     app.add_action(&action);
 
-    window.connect_map(|_| floating::ensure_floating());
+    if !as_layer {
+        window.connect_map(|_| floating::ensure_floating());
+    }
     window.present();
+}
+
+fn new_dot() -> gtk::Box {
+    let dot = gtk::Box::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .width_request(SIZE - 8)
+        .height_request(SIZE - 8)
+        .build();
+    dot.add_css_class("codedeck-dot");
+    let icon = gtk::Image::from_icon_name("folder-symbolic");
+    icon.set_pixel_size(26);
+    icon.set_hexpand(true);
+    icon.set_halign(gtk::Align::Center);
+    icon.set_valign(gtk::Align::Center);
+    dot.append(&icon);
+    dot
 }
 
 #[derive(Clone)]
 struct Menu {
+    placement: Option<Rc<Placement>>,
     popover: gtk::Popover,
     search: gtk::SearchEntry,
     list: gtk::Box,
@@ -190,7 +222,7 @@ struct Menu {
 }
 
 impl Menu {
-    fn new(app: &gtk::Application) -> Self {
+    fn new(app: &gtk::Application, placement: Option<Rc<Placement>>) -> Self {
         let popover = gtk::Popover::new();
         popover.add_css_class("codedeck-menu");
 
@@ -242,7 +274,7 @@ impl Menu {
         content.append(&footer);
         popover.set_child(Some(&content));
 
-        let menu = Menu { popover, search, list, status };
+        let menu = Menu { placement, popover, search, list, status };
         {
             let menu = menu.clone();
             menu.clone().search.connect_search_changed(move |_| menu.rebuild());
@@ -259,10 +291,13 @@ impl Menu {
     }
 
     fn show(&self) {
-        // Open toward the side of the screen that has room: a client cannot
+        // Open toward the side of the screen that has room: a window cannot
         // read its own position on Wayland, so ask the compositor.
-        let y = floating::position_in_output().map_or(0.0, |(_, y)| y);
-        self.popover.set_position(menu_side(y));
+        let y = match &self.placement {
+            Some(placement) => placement.center_y(),
+            None => floating::position_in_output().map(|(_, y)| y),
+        };
+        self.popover.set_position(menu_side(y.unwrap_or(0.0)));
         self.search.set_text("");
         self.status.set_visible(false);
         self.rebuild();

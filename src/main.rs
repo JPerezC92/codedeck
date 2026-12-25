@@ -40,6 +40,7 @@ struct Config {
 mod bubble;
 mod cli;
 mod floating;
+mod layer;
 
 fn main() {
     // Headless modes must never touch GTK: they run from a shell or a bar

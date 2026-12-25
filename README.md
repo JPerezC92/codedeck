@@ -81,7 +81,7 @@ A small, borderless, floating bubble that stays out of your window layout:
 
 - **Idle**: semi-transparent.
 - **Pointer over it**: full color.
-- **Drag**: moves it anywhere on screen (the compositor does the move).
+- **Drag**: moves it anywhere on screen, including to another monitor.
 - **Click**: opens the project menu. Click a project to open it in VS Code, or
   the copy button to put its folder path on the clipboard. The menu also has a
   filter box, *Open CodeDeck window* and *Close bubble*.
@@ -89,11 +89,17 @@ A small, borderless, floating bubble that stays out of your window layout:
 Running `codedeck bubble` again opens the menu of the bubble already running.
 It also appears in the application launcher as **CodeDeck Bubble**.
 
-On Umbriel the bubble opens floating with no window rule or compositor
-configuration: it is started through `umbriel msg spawn-floating`, has a fixed
-size, and is toggled to floating by process id if it still came up tiled. On
-other compositors it is an ordinary small window; make it float with a window
-rule there. Its position is not remembered between runs.
+On Umbriel the bubble is a layer-shell surface, like a dock or a panel, with no
+window rule or compositor configuration. Umbriel draws a border and a shadow
+around every window but not around these surfaces, so only the circle is
+visible. It stays above the windows on every workspace of its monitor, and a
+fullscreen window covers it.
+
+If Umbriel does not offer layer shell, the bubble is a floating window instead:
+it is started through `umbriel msg spawn-floating`, has a fixed size, and is
+toggled to floating by process id if it still came up tiled. On other
+compositors it is an ordinary small window; make it float with a window rule
+there. Its position is not remembered between runs.
 
 The bubble reads the same config as the window; manage roots and projects in
 the window.
@@ -203,7 +209,8 @@ gh gist delete <id>
 ## Requirements
 
 - Rust (edition 2021)
-- GTK 4 and libadwaita development files
+- GTK 4, libadwaita and gtk4-layer-shell development files (on Arch:
+  `sudo pacman -S gtk4 libadwaita gtk4-layer-shell`)
 - The `code` CLI on `PATH` (VS Code's command-line launcher)
 - udisks2 and a polkit authentication agent (standard on KDE/GNOME desktops)
   to mount disks on demand
@@ -220,8 +227,11 @@ gh gist delete <id>
 ├── src/
 │   ├── main.rs
 │   ├── cli.rs                  # list / open without a window
-│   ├── bubble.rs               # floating bubble window
-│   └── floating.rs             # float the bubble on Umbriel without rules
+│   ├── bubble.rs               # floating bubble and its project menu
+│   ├── layer.rs                # bubble without a window frame on Umbriel
+│   └── floating.rs             # float the bubble window on Umbriel without rules
+├── tests/
+│   └── umbriel_bubble.rs       # bubble in a headless Umbriel session
 └── README.md
 ```
 
