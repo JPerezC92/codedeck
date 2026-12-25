@@ -13,6 +13,12 @@ APP_DIR="$PREFIX/share/applications"
 ICON_DIR="$PREFIX/share/icons/hicolor/scalable/apps"
 CONFIG="$HOME/.config/codedeck/config.json"
 
+if ! pkg-config --exists gtk4-layer-shell-0; then
+  echo "gtk4-layer-shell is missing. Install it and run this script again." >&2
+  echo "On Arch: sudo pacman -S gtk4-layer-shell" >&2
+  exit 1
+fi
+
 cargo build --release
 
 install -Dm755 target/release/codedeck "$BIN_DIR/codedeck"

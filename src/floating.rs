@@ -1,4 +1,5 @@
-//! Makes the bubble window float on Umbriel without any compositor rule.
+//! Makes the bubble window float on Umbriel without any compositor rule, for
+//! when it cannot be a layer surface (see `layer`).
 //!
 //! Two hints, the same ones Shot It uses:
 //! 1. The first launch is handed to `umbriel msg spawn-floating`, which places
@@ -28,9 +29,10 @@ pub fn is_umbriel() -> bool {
         .unwrap_or(false)
 }
 
-/// Hands this command line to `spawn-floating`. Returns true when the compositor
-/// accepted it; the caller must then exit without creating a window.
-pub fn relaunch_floating(args: &[String]) -> bool {
+/// Hands this command line to an Umbriel spawn action (`spawn-floating` also
+/// floats the first window it opens). Returns true when the compositor accepted
+/// it; the caller must then exit without creating a window.
+pub fn relaunch(action: &str, args: &[String]) -> bool {
     if !is_umbriel() || env::var_os(LAUNCH_ENV).is_some() {
         return false;
     }
@@ -43,7 +45,7 @@ pub fn relaunch_floating(args: &[String]) -> bool {
     let mut words = vec!["env".to_string(), quote(&format!("{LAUNCH_ENV}=1")), quote(executable)];
     words.extend(args.iter().map(|arg| quote(arg)));
     Command::new("umbriel")
-        .args(["msg", "spawn-floating", &words.join(" ")])
+        .args(["msg", action, &words.join(" ")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
