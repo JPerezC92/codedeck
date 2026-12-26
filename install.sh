@@ -24,8 +24,8 @@ cargo build --release
 install -Dm755 target/release/codedeck "$BIN_DIR/codedeck"
 install -Dm644 data/io.github.jperez.CodeDeck.desktop \
   "$APP_DIR/io.github.jperez.CodeDeck.desktop"
-install -Dm644 data/io.github.jperez.CodeDeck.Bubble.desktop \
-  "$APP_DIR/io.github.jperez.CodeDeck.Bubble.desktop"
+# Earlier versions installed a second launcher entry for the bubble.
+rm -f "$APP_DIR/io.github.jperez.CodeDeck.Bubble.desktop"
 install -Dm644 data/io.github.jperez.CodeDeck.svg \
   "$ICON_DIR/io.github.jperez.CodeDeck.svg"
 
@@ -52,7 +52,7 @@ echo "CodeDeck installed: $BIN_DIR/codedeck"
 if [ -f "$CONFIG" ]; then
   echo "Existing config kept: $CONFIG"
 else
-  echo "No config yet. It will be created on first run with the default routes."
+  echo "No config yet. It will be created on first run."
 fi
 
 case ":$PATH:" in

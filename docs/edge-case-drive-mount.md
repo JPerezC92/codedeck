@@ -1,64 +1,63 @@
-# Proyectos en discos que exigen autenticación
+# Projects on disks that require authentication
 
-Fecha: 2026-12-10
+Date: 2026-12-10
 
-## Síntoma original
+## Original symptom
 
-Un proyecto directo guardado como:
+A direct project saved as:
 
 ```
 /run/media/jperez/PENDIENTE1/Belcorp/tickets
 ```
 
-se abría en VS Code como una ventana/proyecto en blanco. El disco no estaba
-montado y el sistema pedía contraseña en el primer acceso.
+opened in VS Code as a blank window. The disk was not mounted and the system
+asked for a password on first access.
 
-## Causa raíz
+## Root cause
 
-1. `build_row()` no comprobaba que el proyecto directo existiera.
-2. El doble clic y el botón "abrir" llamaban directamente a `open_in_code()`.
-3. `open_in_code()` ejecutaba `code -n <ruta>` sin verificar la ruta y
-   descartaba stdout/stderr. VS Code recibía una ruta inexistente y abría un
-   workspace vacío.
-4. `direct_children()` silenciaba los errores de lectura.
+The list did not check that a direct project existed, and opening it ran
+`code -n <path>` right away, discarding stdout and stderr. VS Code received a
+path that did not exist and opened an empty workspace. Errors reading a root
+were also silenced by `direct_children()`.
 
-La contraseña no era de cifrado: los volúmenes son NTFS sobre discos SATA
-internos (`HintSystem=true`) y udisks2 pide autorización polkit para montarlos
-(`org.freedesktop.udisks2.filesystem-mount-system`, con `auth_admin_keep` en
-sesión activa).
+The password was not for encryption: the volumes are NTFS on internal SATA
+disks (`HintSystem=true`) and udisks2 asks polkit for authorization to mount
+them (`org.freedesktop.udisks2.filesystem-mount-system`, `auth_admin_keep` in an
+active session).
 
-## Solución implementada
+## Solution
 
-`open_project()` sustituye la llamada directa a VS Code:
+`cli::open_path()`, used by the bubble and by `codedeck open`, replaces the
+direct call to VS Code:
 
-1. Si la carpeta existe, abre VS Code y recuerda el UUID del volumen.
-2. Si no existe, enumera los filesystems de udisks2 por D-Bus
+1. If the folder exists, open VS Code and remember the volume's UUID.
+2. Otherwise list the udisks2 filesystems over D-Bus
    (`org.freedesktop.UDisks2` / `org.freedesktop.UDisks2.Filesystem`).
-3. Resuelve el volumen:
-   - por el UUID guardado en `config.volume_ids` (lo normal tras el primer
-     uso);
-   - si no hay UUID, por la etiqueta del punto de montaje
-     (`/run/media/<user>/<label>`), aceptando el sufijo numérico que udisks2
-     añade cuando hay etiquetas duplicadas (`PENDIENTE`, `PENDIENTE1`...).
-4. Llama a `Filesystem.Mount` con
-   `ALLOW_INTERACTIVE_AUTHORIZATION` y `auth.no_user_interaction=false`.
-   udisks2 consulta a polkit y el agente de KDE muestra el diálogo de
-   contraseña. La llamada espera hasta 10 minutos a que el usuario responda.
-5. Cuando el volumen está montado, reconstruye la ruta con el punto de montaje
-   real (por si udisks2 eligió otro nombre) y abre VS Code.
-6. Si el volumen ya estaba montado, usa sus puntos de montaje directamente:
-   `Mount` devuelve `AlreadyMounted` en ese caso.
-7. Si varios discos comparten etiqueta, muestra un diálogo para elegir el
-   disco; tras montarlo se guarda su UUID y las siguientes aperturas son
-   automáticas.
-8. Si se cancela la autenticación o el montaje falla, muestra un toast y no
-   abre ninguna ventana vacía.
+3. Resolve the volume:
+   - by the UUID saved in `config.volume_ids` (the usual case after the first
+     use);
+   - without a UUID, by the label in the mount point
+     (`/run/media/<user>/<label>`), accepting the numeric suffix udisks2 adds
+     for duplicate labels (`PENDIENTE`, `PENDIENTE1`...).
+4. Call `Filesystem.Mount` with `ALLOW_INTERACTIVE_AUTHORIZATION` and
+   `auth.no_user_interaction=false`. udisks2 asks polkit and the desktop's agent
+   shows the password dialog. The call waits up to 10 minutes, off the main
+   thread.
+5. Once mounted, rebuild the path with the real mount point (udisks2 may have
+   picked another name) and open VS Code.
+6. If the volume was already mounted, use its mount points: `Mount` would
+   answer `AlreadyMounted`.
+7. If several disks share the label, the bubble's menu shows the *Choose disk*
+   page (`codedeck open` reports the devices instead). After mounting, the UUID
+   is saved and later opens are automatic.
+8. If authentication is cancelled or the mount fails, the menu shows the error
+   and no empty window opens.
 
-La UI también marca los proyectos no disponibles con `· not available`.
+The menu also marks unavailable projects with `(disk not mounted)`.
 
-### Persistencia
+### Persistence
 
-`Config` incluye ahora:
+`Config` includes:
 
 ```json
 {
@@ -69,28 +68,27 @@ La UI también marca los proyectos no disponibles con `· not available`.
 }
 ```
 
-`volume_ids` es opcional y se omite del JSON cuando está vacío. Se rellena:
+`volume_ids` is optional and left out of the JSON when empty. It is filled:
 
-- al agregar un proyecto mientras la carpeta es accesible;
-- al abrir un proyecto accesible cuya entrada todavía no tenga UUID;
-- tras un montaje correcto.
+- when a project is added while its folder is accessible;
+- when an accessible saved project without a UUID is opened;
+- after a successful mount.
 
-## Pruebas
+## Tests
 
 ```bash
 cargo test
-cargo test -- --ignored --nocapture   # consulta udisks2 real
+cargo test -- --ignored --nocapture   # needs Umbriel and a real udisks2
 ```
 
-Las pruebas cubren la extracción del nombre de volumen, la reconstrucción de
-la ruta con el punto de montaje real, el emparejamiento de etiquetas con sufijo
-numérico y la enumeración real de volúmenes de udisks2.
+They cover extracting the volume name, rebuilding the path with the real mount
+point, matching labels with a numeric suffix and listing real udisks2 volumes.
 
-## Limitaciones
+## Limitations
 
-- Requiere udisks2 y un agente polkit activo (KDE Plasma lo trae). Si no hay
-  agente, el montaje devolverá `NotAuthorized` y se mostrará el error.
-- Si el disco no está conectado, no hay nada que montar; se informa en vez de
-  abrir un proyecto vacío.
-- La primera apertura de una entrada antigua sin UUID y con varias etiquetas
-  duplicadas pide elegir el disco una vez; después queda recordado por UUID.
+- Needs udisks2 and an active polkit agent (KDE Plasma ships one). Without an
+  agent the mount returns `NotAuthorized` and the error is shown.
+- If the disk is not connected there is nothing to mount; CodeDeck says so
+  instead of opening an empty project.
+- The first open of an old entry without a UUID, with several duplicate labels,
+  asks for the disk once; it is then remembered by UUID.

@@ -2,30 +2,28 @@
 
 ![CodeDeck icon](data/io.github.jperez.CodeDeck.svg)
 
-A small **GTK4 desktop app for Linux** that keeps your project folders in one
-list and opens any of them in a **new Visual Studio Code window** with a
-double-click.
+A small **GTK4 app for Linux** that keeps your project folders in one list and
+opens any of them in a **new Visual Studio Code window** from a floating bubble.
 
 It exists because Linux has no built-in "open these many projects in VS Code"
 shortcut. Normally, opening each project means: new window → *File → Open
-Folder* → browse to the path. CodeDeck turns that into one double-click.
+Folder* → browse to the path. CodeDeck turns that into two clicks.
 
 ## Features
 
 - Keep **multiple roots** — folders that contain your projects.
 - Add **individual project folders** that live outside any root.
 - Lists the **direct children** of each root (one level, no recursion).
-- **Double-click** a row to open it in a fresh VS Code window
-  (`code -n <folder>`); each row also has an **open** button.
+- **Click** a project to open it in a fresh VS Code window (`code -n <folder>`),
+  or copy its folder path.
 - **Mounts on demand**: if a project lives on a disk that is not mounted yet,
   CodeDeck asks udisks2 to mount it before opening. The system's polkit agent
   shows the password dialog when the disk requires it; the project opens once
   the mount succeeds.
-- **Refresh** rescans all roots.
-- Add and remove roots/projects from the UI; everything is **saved
-  automatically**.
+- Add and remove roots and projects from the bubble's menu; everything is
+  **saved automatically**, and the folders are reread each time the menu opens.
 - **Cloud backup** of the config to a secret GitHub Gist (optional).
-- Native GTK4 + libadwaita look, no webview, no Electron.
+- Native GTK4, no webview, no Electron.
 
 ## How it works
 
@@ -43,56 +41,35 @@ of a root is shown. You stay in control of how your folders are organized.
 
 ```bash
 cargo build --release
-./target/release/codedeck
+./target/release/codedeck          # same as: codedeck bubble
 ```
 
-Then:
-
-- **Add root** — pick a container folder. Its direct subfolders appear as rows.
-- **Add project** — pick a single project folder.
-- **Refresh** — rescan the roots (useful after creating a new project).
-- **Trash icon** on a root header — remove that root.
-- **Trash icon** on a direct project — remove that project.
-- **Double-click a row** — open that folder in a new VS Code window.
-
-## Command line (no window)
-
-The same binary has two headless modes. They never create a window, so they
-are safe to call from scripts:
-
-```bash
-codedeck list --json      # roots and projects as JSON
-codedeck open <path>      # open in VS Code; mounts the disk first if needed
-```
-
-`list --json` prints `{"roots": [...], "projects": [...]}`. Each project has
-`name`, `path`, `available` (false while its disk is not mounted) and `root`
-(`null` for a project added by hand). `open` exits with a non-zero status and
-a message on stderr when it cannot open the folder. If the folder could be on
-several disks, open it once from the window to choose one.
-
-## Bubble
-
-```bash
-codedeck bubble
-```
-
-A small, borderless, floating bubble that stays out of your window layout:
+A small, borderless, floating bubble appears and stays out of your window
+layout. The bubble is the whole app; there is no main window.
 
 - **Idle**: semi-transparent.
 - **Pointer over it**: full color.
 - **Drag**: moves it anywhere on screen, including to another monitor.
-- **Click**: opens the project menu. Click a project to open it in VS Code, or
-  the copy button to put its folder path on the clipboard. The menu also has a
-  filter box, *Open CodeDeck window* and *Close bubble*. It closes with Escape,
-  with another click on the bubble, or when you click elsewhere.
+- **Click**: opens the menu. It closes with another click on the bubble, when
+  you click elsewhere, or with Escape (on a sub-page, Escape first goes back to
+  the projects).
 
-*Open CodeDeck window* shows the CodeDeck window that is already open, or opens
-one if there is none. Dragging the bubble hides an open menu; on Umbriel the
-menu comes back, filter included, where you drop the bubble.
+The menu has these pages:
 
-Running `codedeck bubble` again opens the menu of the bubble already running.
-It also appears in the application launcher as **CodeDeck Bubble**.
+- **Projects**: grouped by root, then the projects added by hand, with a filter
+  box. Click a project to open it in VS Code, or the copy button to put its
+  folder path on the clipboard. *Close bubble* quits.
+- **Add folder**: paste a path (absolute, starting with `~`, in quotes, or a
+  `file://` address) or pick one with *Browse…*, then add it as a **Root** or a
+  **Project**. A folder that does not exist or is already listed is not saved.
+- **Manage**: *Remove* any root or project, including those whose folder is not
+  found, and back up or restore the list.
+- **Choose disk**: appears only when a project's disk is not mounted and several
+  disks could hold it.
+
+Dragging the bubble hides an open menu; on Umbriel the menu comes back as it
+was where you drop the bubble. Running `codedeck` again opens the menu of the
+bubble already running. It appears in the application launcher as **CodeDeck**.
 
 On Umbriel the bubble is a layer-shell surface, like a dock or a panel, with no
 window rule or compositor configuration. Umbriel draws a border and a shadow
@@ -106,8 +83,21 @@ toggled to floating by process id if it still came up tiled. On other
 compositors it is an ordinary small window; make it float with a window rule
 there. Its position is not remembered between runs.
 
-The bubble reads the same config as the window; manage roots and projects in
-the window.
+## Command line (no bubble)
+
+The same binary has two headless modes. They never show the bubble, so they
+are safe to call from scripts:
+
+```bash
+codedeck list --json      # roots and projects as JSON
+codedeck open <path>      # open in VS Code; mounts the disk first if needed
+```
+
+`list --json` prints `{"roots": [...], "projects": [...]}`. Each project has
+`name`, `path`, `available` (false while its disk is not mounted) and `root`
+(`null` for a project added by hand). `open` exits with a non-zero status and
+a message on stderr when it cannot open the folder. If the folder could be on
+several disks, open it once from the bubble to choose one.
 
 ## Configuration
 
@@ -130,7 +120,8 @@ Example:
 ```
 
 On first run an empty config is created. Add your roots and projects from the
-UI, or edit the file directly and then restart the app (or press **Refresh**).
+menu, or edit the file directly; the menu reads it again when it opens. A file
+that is not valid JSON is never overwritten.
 There is a template in [`data/config.example.json`](data/config.example.json).
 
 CodeDeck may also add a `volume_ids` object that maps a project path to the
@@ -144,7 +135,8 @@ project is opened while the disk is not mounted; you do not need to edit it.
 ```
 
 The script builds the release binary and installs the binary, the desktop entry
-and the icon under `~/.local` (override with `PREFIX=/some/prefix`). It then
+and the icon under `~/.local` (override with `PREFIX=/some/prefix`). It removes
+the separate *CodeDeck Bubble* entry that earlier versions installed. It then
 refreshes the desktop/icon caches, including KDE Plasma's icon cache.
 
 Make sure `~/.local/bin` is on your `PATH`. CodeDeck then appears in your
@@ -194,10 +186,10 @@ gh auth status
 
 Usage:
 
-- **☰ → Backup to Gist (secret)** — creates the gist the first time, then
+- **Manage → Backup to Gist** — creates the gist the first time, then
   updates it on every later backup.
-- **☰ → Restore from Gist…** — paste the gist ID or URL and CodeDeck replaces
-  the local config with the one from the gist.
+- **Manage → Restore…** — paste the gist ID or URL and press *Replace list*;
+  CodeDeck replaces the local config with the one from the gist.
 - The gist ID is remembered in `~/.config/codedeck/cloud.json`.
 
 > **Privacy:** a secret Gist is **unlisted, not private**. It does not appear in
@@ -214,8 +206,8 @@ gh gist delete <id>
 ## Requirements
 
 - Rust (edition 2021)
-- GTK 4, libadwaita and gtk4-layer-shell development files (on Arch:
-  `sudo pacman -S gtk4 libadwaita gtk4-layer-shell`)
+- GTK 4.10 or later and gtk4-layer-shell development files (on Arch:
+  `sudo pacman -S gtk4 gtk4-layer-shell`)
 - The `code` CLI on `PATH` (VS Code's command-line launcher)
 - udisks2 and a polkit authentication agent (standard on KDE/GNOME desktops)
   to mount disks on demand
@@ -231,8 +223,8 @@ gh gist delete <id>
 │   └── io.github.jperez.CodeDeck.svg
 ├── src/
 │   ├── main.rs
-│   ├── cli.rs                  # list / open without a window
-│   ├── bubble.rs               # floating bubble and its project menu
+│   ├── cli.rs                  # list / open without the bubble
+│   ├── bubble.rs               # floating bubble and its menu
 │   ├── layer.rs                # bubble without a window frame on Umbriel
 │   └── floating.rs             # float the bubble window on Umbriel without rules
 ├── tests/
@@ -242,7 +234,7 @@ gh gist delete <id>
 
 ## Troubleshooting
 
-**Double-click does nothing / "Could not launch VS Code".**
+**Clicking a project does nothing / "could not launch VS Code".**
 Make sure the `code` command works in a terminal:
 
 ```bash
@@ -260,12 +252,12 @@ kbuildsycoca6 --noincremental
 systemctl --user restart plasma-plasmashell.service
 ```
 
-**A root shows "Folder not found".**
+**A root shows "folder not found" in Manage.**
 The path is not available right now — for example an external drive that is not
-mounted. Mount it and press **Refresh**.
+mounted. Mount it and open the menu again.
 
 **A direct project is on a disk that is not mounted.**
-Opening it (double-click or the open button) makes CodeDeck ask udisks2 to
+Opening it makes CodeDeck ask udisks2 to
 mount the volume first. If the system requires authentication, the polkit
 password dialog appears, and VS Code opens only after the mount succeeds.
 The volume UUID is remembered in `config.json` (`volume_ids`) so later opens

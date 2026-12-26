@@ -1,10 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=CodeDeck
-Comment=Open your project folders in new VS Code windows
+Comment=Floating bubble with your project folders: open them in VS Code
 Exec=codedeck
 Icon=io.github.jperez.CodeDeck
 Terminal=false
 Categories=Development;
-Keywords=code;vscode;project;folder;workspace;
-StartupNotify=true
+Keywords=code;vscode;project;folder;workspace;bubble;
+StartupNotify=false
+# The app id of the bubble, so docks match its window to this entry.
+StartupWMClass=io.github.jperez.CodeDeck.Bubble

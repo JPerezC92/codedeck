@@ -1,24 +1,22 @@
 //! Headless modes: `codedeck list --json` and `codedeck open <path>`.
 //!
 //! They exist so other tools (the Noctalia plugin, scripts) can use CodeDeck's
-//! saved projects and its mount-then-open logic without creating a window.
+//! saved projects and its mount-then-open logic without showing the bubble.
 //! Nothing here touches GTK or a display.
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
 use serde::Serialize;
 
 use crate::{
     direct_children, folder_name, gio, glib, open_in_code, remember_uuid, remember_volume,
-    target_after_mount, udisks_volumes, volume_candidates, Config, Entry,
+    target_after_mount, udisks_volumes, volume_candidates, Config, Entry, VolumeInfo,
 };
 use gio::prelude::*;
 
 const USAGE: &str = "\
 Usage:
-  codedeck                 open the window
+  codedeck                 show the bubble
   codedeck list --json     print saved roots and projects as JSON
   codedeck open <path>     open a project in VS Code, mounting its disk first if needed
 ";
@@ -46,7 +44,7 @@ pub struct ProjectInfo {
 }
 
 /// Runs a headless command. Returns `None` when the arguments name none, so
-/// the caller starts the window.
+/// the caller starts the bubble.
 pub fn run(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         Some("list") => Some(run_list(&args[1..])),
@@ -82,7 +80,19 @@ fn run_open(args: &[String]) -> i32 {
         eprint!("{USAGE}");
         return 2;
     };
-    match open_path(PathBuf::from(path)) {
+    let path = PathBuf::from(path);
+    let result = open_path(path.clone()).map_err(|err| match err {
+        OpenError::ChooseDisk(volumes) => {
+            let devices: Vec<&str> = volumes.iter().map(|v| v.device.as_str()).collect();
+            format!(
+                "{} could be on several disks ({}); open it once from the CodeDeck bubble to pick one",
+                path.display(),
+                devices.join(", ")
+            )
+        }
+        OpenError::Failed(message) => message,
+    });
+    match result {
         Ok(()) => 0,
         Err(message) => {
             eprintln!("codedeck: {message}");
@@ -91,7 +101,7 @@ fn run_open(args: &[String]) -> i32 {
     }
 }
 
-/// Unlike the window's loader, this never creates the config file.
+/// Never creates the config file, and reads a broken one as empty.
 pub fn read_config() -> Config {
     std::fs::read_to_string(crate::config_path())
         .ok()
@@ -125,42 +135,42 @@ pub fn build_listing(config: &Config) -> Listing {
     listing
 }
 
-pub(crate) fn open_path(path: PathBuf) -> Result<(), String> {
-    let config = Rc::new(RefCell::new(read_config()));
+pub(crate) enum OpenError {
+    /// The folder could be on any of these disks, so the person has to say which.
+    ChooseDisk(Vec<VolumeInfo>),
+    Failed(String),
+}
 
+pub(crate) fn open_path(path: PathBuf) -> Result<(), OpenError> {
     if path.is_dir() {
-        remember_volume(&path, &config);
-        return launch(&path);
+        remember_volume(&path);
+        return launch(&path).map_err(OpenError::Failed);
     }
 
     let volumes = udisks_volumes().map_err(|err| {
-        format!("the folder is not available and udisks2 could not be queried: {err}")
+        OpenError::Failed(format!(
+            "the folder is not available and udisks2 could not be queried: {err}"
+        ))
     })?;
-    let candidates = volume_candidates(&path, &config.borrow(), &volumes);
-    let volume = match candidates.as_slice() {
-        [] => {
-            return Err(format!(
-                "{} is not available and no disk with that folder could be found",
-                path.display()
-            ))
-        }
-        [volume] => volume.clone(),
-        several => {
-            let devices: Vec<&str> = several.iter().map(|v| v.device.as_str()).collect();
-            return Err(format!(
-                "{} could be on several disks ({}); open it once from the CodeDeck window to pick one",
-                path.display(),
-                devices.join(", ")
-            ));
-        }
-    };
+    let mut candidates = volume_candidates(&path, &read_config(), &volumes);
+    match candidates.len() {
+        0 => Err(OpenError::Failed(format!(
+            "{} is not available and no disk with that folder could be found",
+            path.display()
+        ))),
+        1 => open_on_volume(path, candidates.remove(0)).map_err(OpenError::Failed),
+        _ => Err(OpenError::ChooseDisk(candidates)),
+    }
+}
 
+/// Mounts `volume` when needed and opens the project found on it.
+pub(crate) fn open_on_volume(path: PathBuf, volume: VolumeInfo) -> Result<(), String> {
     // The disk may already be mounted under another name; udisks2 would answer
     // AlreadyMounted, so look for the folder at the existing mount points.
     for mount_point in &volume.mount_points {
         let target = target_after_mount(&path, mount_point);
         if target.is_dir() {
-            remember_uuid(&config, &path, &volume.uuid);
+            remember_uuid(&path, &volume.uuid);
             return launch(&target);
         }
     }
@@ -208,7 +218,7 @@ pub(crate) fn open_path(path: PathBuf) -> Result<(), String> {
             target.display()
         ));
     }
-    remember_uuid(&config, &path, &volume.uuid);
+    remember_uuid(&path, &volume.uuid);
     launch(&target)
 }
 
@@ -288,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_arguments_start_the_window() {
+    fn other_arguments_are_left_to_the_bubble() {
         assert_eq!(run(&[]), None);
         assert_eq!(run(&["--gapplication-service".to_string()]), None);
     }
